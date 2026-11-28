@@ -75,7 +75,7 @@ def _admin():
 
 def has_app_permission():
 	user_roles = set(frappe.get_roles(frappe.session.user))
-	return bool(user_roles.intersection({"System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"}))
+	return bool(user_roles.intersection({"System Manager", "Professor", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"}))
 
 
 @frappe.whitelist()
@@ -825,7 +825,7 @@ def get_session_identity():
 
 @frappe.whitelist()
 def export_trivia_catalog(max_courses=50, max_questions=2000, include_materials=1):
-	frappe.only_for(("System Manager", "Trivia Integrator", "Trivia Editor", "Trivia Reviewer", "Course Creator"))
+	frappe.only_for(("System Manager", "Professor", "Trivia Integrator", "Trivia Editor", "Trivia Reviewer", "Course Creator", "Moderator", "Batch Evaluator"))
 	return build_lms_payload(
 		max_courses=max(1, min(cint(max_courses or 50), 200)),
 		max_questions=max(0, min(cint(max_questions or 2000), 5000)),

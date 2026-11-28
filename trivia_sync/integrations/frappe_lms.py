@@ -14,6 +14,7 @@ from trivia_sync.integrations.lms_questions import (
 )
 
 PROFESSOR_FRAPPE_ROLES = frozenset({
+	"Professor",
 	"Course Creator",
 	"Trivia Editor",
 	"Trivia Reviewer",
@@ -108,6 +109,7 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		"trivia_ai_difficulty_label",
 		"trivia_ai_difficulty_stars",
 		"trivia_general_explanation",
+		"trivia_source_license",
 	]
 	for idx in range(1, 6):
 		fields.extend([f"option_{idx}", f"is_correct_{idx}", f"explanation_{idx}"])
@@ -129,6 +131,9 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 
 	exported: list[dict[str, Any]] = []
 	for row in rows:
+		# Public catalog must never export a question without recorded rights metadata.
+		if not str(row.get("trivia_source_license") or "").strip():
+			continue
 		prompt = _clean_plain_text(row.get("question"))
 		if not prompt:
 			continue
@@ -169,6 +174,7 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 				"options": options,
 				"answerIndex": answer_index,
 				"explanation": explanation,
+				"license": str(row.get("trivia_source_license") or "").strip(),
 				"source": "frappe-lms",
 				"sourceId": str(row.get("name")),
 			}
@@ -182,7 +188,7 @@ def _export_approved_materials(subjects: dict[str, dict[str, str]]) -> list[dict
 	try:
 		recipes = frappe.get_all(
 			"Trivia Study Guide Recipe",
-			filters={"status": ["!=", "Archived"]},
+			filters={"status": "Published"},
 			fields=["name", "title", "trivia_subject", "course"],
 			order_by="modified desc",
 			limit_page_length=200,
