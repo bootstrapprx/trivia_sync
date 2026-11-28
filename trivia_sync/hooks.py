@@ -141,7 +141,7 @@ app_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
 	"/assets/trivia_sync/js/math_renderer.js?v=2",
 	"/assets/trivia_sync/js/exam_importer.js",
-	"/assets/trivia_sync/js/course_builder.js",
+	"/assets/trivia_sync/js/course_builder.js?v=2",
 ]
 web_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
@@ -154,6 +154,6 @@ web_include_css = [
 app_include_css = [
 	"/assets/trivia_sync/css/lms_whitelabel.css?v=1",
 	"/assets/trivia_sync/css/trivia_sync_onboarding.css",
-	"/assets/trivia_sync/css/trivia_sync_dashboard.css",
+	"/assets/trivia_sync/css/trivia_sync_dashboard.css?v=2",
 	"/assets/trivia_sync/css/trivia_question.css?v=11",
 ]

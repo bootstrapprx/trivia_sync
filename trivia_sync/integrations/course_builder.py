@@ -793,9 +793,15 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 			chapter_doc.insert(ignore_permissions=True)
 			chapters_created.append(chapter_doc.name)
 
-			course.append("chapters", {"chapter": chapter_doc.name})
-			course.save(ignore_permissions=True)
+			# Reload course before saving so Frappe LMS hooks on Course Chapter.insert don't cause TimestampMismatchError
+			if hasattr(course, "reload"):
+				course.reload()
+			existing_chapters = {getattr(r, "chapter", None) for r in (getattr(course, "chapters", None) or [])}
+			if chapter_doc.name not in existing_chapters:
+				course.append("chapters", {"chapter": chapter_doc.name})
+				course.save(ignore_permissions=True)
 
+			chapter_new_lessons: list[str] = []
 			for li, les_spec in enumerate(ch_spec.get("lessons") or []):
 				gen = generated[f"{ci}.{li}"]
 				lesson_doc = frappe.new_doc("Course Lesson")
@@ -807,9 +813,19 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				lesson_doc.body = _sanitize_html(gen["html_content"])
 				lesson_doc.insert(ignore_permissions=True)
 				lessons_created.append(lesson_doc.name)
-				chapter_doc.append("lessons", {"lesson": lesson_doc.name})
+				chapter_new_lessons.append(lesson_doc.name)
 
-			chapter_doc.save(ignore_permissions=True)
+			# Reload chapter before saving so Frappe LMS hooks on Course Lesson.insert don't cause TimestampMismatchError
+			if hasattr(chapter_doc, "reload"):
+				chapter_doc.reload()
+			existing_lessons = {getattr(r, "lesson", None) for r in (getattr(chapter_doc, "lessons", None) or [])}
+			added_any_lesson = False
+			for les_name in chapter_new_lessons:
+				if les_name not in existing_lessons:
+					chapter_doc.append("lessons", {"lesson": les_name})
+					added_any_lesson = True
+			if added_any_lesson:
+				chapter_doc.save(ignore_permissions=True)
 			last_chapter_doc = chapter_doc
 
 		selected = list(
@@ -864,8 +880,15 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 			)
 			practice.insert(ignore_permissions=True)
 			lessons_created.append(practice.name)
-			last_chapter_doc.append("lessons", {"lesson": practice.name})
-			last_chapter_doc.save(ignore_permissions=True)
+
+			if hasattr(last_chapter_doc, "reload"):
+				last_chapter_doc.reload()
+			existing_last_lessons = {
+				getattr(r, "lesson", None) for r in (getattr(last_chapter_doc, "lessons", None) or [])
+			}
+			if practice.name not in existing_last_lessons:
+				last_chapter_doc.append("lessons", {"lesson": practice.name})
+				last_chapter_doc.save(ignore_permissions=True)
 
 		return {
 			"course_name": course.name,

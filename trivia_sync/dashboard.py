@@ -202,6 +202,17 @@ def metrics():
 		)
 	in_prep_count = _safe_count("LMS Question", {"trivia_status": "In Preparation"})
 	ready_count = _safe_count("LMS Question", {"trivia_status": "Ready"})
+	difficulty = _difficulty_metrics()
+	catalogs = {
+		"bancas": _safe_count("Trivia Exam Board"),
+		"orgaos": _safe_count("Trivia Organization"),
+		"concursos": _safe_count("Trivia Contest"),
+		"quizzes": _safe_count("LMS Quiz"),
+		"flashcards": _safe_count("Flashcard"),
+	}
+	materials_summary = _material_metrics()
+	courses_total = _safe_count("LMS Course")
+	courses_published = _safe_count("LMS Course", {"published": 1})
 	return {
 		"workers": {
 			"running": running,
@@ -232,15 +243,14 @@ def metrics():
 			"enriched": enriched_questions,
 			"pending": pending_questions,
 			"coverage_percent": round((enriched_questions / total_questions) * 100, 1) if total_questions else 0,
-			**_difficulty_metrics(),
+			**difficulty,
 		},
-		"catalogs": {
-			"bancas": _safe_count("Trivia Exam Board"),
-			"orgaos": _safe_count("Trivia Organization"),
-			"concursos": _safe_count("Trivia Contest"),
-			"quizzes": _safe_count("LMS Quiz"),
-			"flashcards": _safe_count("Flashcard"),
+		"catalogs": catalogs,
+		"courses": {
+			"total": courses_total,
+			"published": courses_published,
+			"draft": max(courses_total - courses_published, 0),
 		},
-		"materials": _material_metrics(),
+		"materials": materials_summary,
 		"generated_at": frappe.utils.now_datetime(),
 	}

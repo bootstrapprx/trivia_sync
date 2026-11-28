@@ -142,6 +142,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 
 		questions_db = {seed.name: seed, deprecated_q.name: deprecated_q}
 		created_docs: dict[str, list] = {}
+		reloaded_doctypes: list[str] = []
 		seq = {"n": 0}
 		cache = FakeCache()
 
@@ -159,6 +160,10 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 				self.quiz_id = None
 				self.image = None
 				self.total_marks = 0
+
+			def reload(self):
+				reloaded_doctypes.append(self.doctype)
+				return self
 
 			def append(self, table, row):
 				getattr(self, table).append(types.SimpleNamespace(**row))
@@ -249,6 +254,8 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 
 		practice_lesson = created_docs["Course Lesson"][-1]
 		self.assertEqual(practice_lesson.quiz_id, quiz.name)
+		self.assertIn("LMS Course", reloaded_doctypes)
+		self.assertIn("Course Chapter", reloaded_doctypes)
 
 
 if __name__ == "__main__":
