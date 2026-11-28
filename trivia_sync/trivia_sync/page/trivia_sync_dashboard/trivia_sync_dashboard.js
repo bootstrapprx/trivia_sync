@@ -130,9 +130,10 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 		Completed: "Concluído",
 		Running: "Executando",
 		Queued: "Na fila",
-		Partial: "Parcial",
-		Failed: "Falhou",
-		Blocked: "Bloqueado",
+		Partial: "Parcial · Retomável",
+		Failed: "Falha · Retomável",
+		Error: "Erro · Irrecuperável",
+		Blocked: "Pausado · Retomável",
 	};
 
 	const OP_LABELS = {
@@ -199,7 +200,7 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 	const renderRuns = (runs) => {
 		const filtered = (runs || []).filter((r) => {
 			if (activeRunFilter === "active") return r.status === "Running" || r.status === "Queued";
-			if (activeRunFilter === "failed") return r.status === "Failed" || r.status === "Partial" || r.status === "Blocked";
+			if (activeRunFilter === "failed") return ["Failed", "Error", "Partial", "Blocked"].includes(r.status);
 			return true;
 		});
 
@@ -212,10 +213,11 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 
 		main.find("[data-runs]").html(
 			filtered.map((run) => {
-				const canResumeCourse = run.status === "Failed" && run.operation === "Create LMS Course";
-				const canResumeQapi = run.source === "QAPI" && ["Partial", "Failed", "Blocked"].includes(run.status) && run.resume_operation;
+				const canResume = Boolean(run.can_resume);
+				const hasBlueprint = Boolean(run.has_blueprint);
 				const sourceBadge = run.source === "Athena" || run.source === "IA" ? "trivia-source-athena" : "trivia-source-default";
 				const sourceLabel = run.source === "IA" ? "Athena" : (run.source || "Sistema");
+				const statusTone = run.status === "Failed" ? "orange" : pillClass(run.status);
 
 				return `
 					<tr class="trivia-run-row" data-run-name="${esc(run.name)}">
@@ -223,14 +225,15 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 						<td class="trivia-run-op-cell">
 							<div class="font-weight-bold">${esc(formatOperation(run.operation))}</div>
 							${run.current_operation ? `<div class="text-muted small">${esc(run.current_operation)}</div>` : ""}
+							${run.checkpoint_summary ? `<div class="small text-primary mt-1"><strong>Checkpoint:</strong> ${esc(run.checkpoint_summary)}</div>` : ""}
 							${run.error_snippet ? `<div class="trivia-run-error">${esc(run.error_snippet)}</div>` : ""}
 						</td>
-						<td><span class="indicator-pill ${pillClass(run.status)}">${esc(STATUS_LABELS[run.status] || run.status)}</span></td>
+						<td><span class="indicator-pill ${statusTone}">${esc(STATUS_LABELS[run.status] || run.status)}</span></td>
 						<td class="small">${formatRunOutcome(run)}</td>
 						<td class="small text-muted text-nowrap">${esc(formatTimestamp(run.finished_at || run.started_at))}</td>
 						<td class="text-right text-nowrap">
-							${canResumeCourse ? `<button type="button" class="btn btn-xs btn-primary mr-1" data-resume-course="${esc(run.name)}" title="Retomar aproveitando as aulas já geradas no cache">↻ Retomar</button>` : ""}
-							${canResumeQapi ? `<button type="button" class="btn btn-xs btn-default mr-1" data-resume-qapi="${esc(run.name)}">↻ Retomar</button>` : ""}
+							${canResume ? `<button type="button" class="btn btn-xs btn-primary mr-1" data-resume-run="${esc(run.name)}" title="Retomar de onde parou aproveitando o checkpoint salvo no banco">↻ Retomar</button>` : ""}
+							${hasBlueprint ? `<button type="button" class="btn btn-xs btn-default mr-1" data-edit-blueprint="${esc(run.name)}" title="Reabrir ementa salva no Construtor">✎ Ementa</button>` : ""}
 							<a class="btn btn-xs btn-default" href="/app/trivia-sync-run/${encodeURIComponent(run.name)}">Detalhes</a>
 						</td>
 					</tr>
@@ -443,34 +446,26 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 		if (lastData) renderRuns(lastData.workers?.recent_runs || []);
 	});
 
-	main.on("click", "[data-resume-course]", (ev) => {
+	main.on("click", "[data-resume-run]", (ev) => {
 		ev.stopPropagation();
-		const runName = ev.currentTarget.getAttribute("data-resume-course");
+		const runName = ev.currentTarget.getAttribute("data-resume-run");
 		if (!runName) return;
 		frappe.call({
-			method: "trivia_sync.api.resume_athena_course",
+			method: "trivia_sync.api.resume_run",
 			args: { run_name: runName },
 			freeze: true,
-			freeze_message: __("Retomando criação do curso a partir do cache de aulas..."),
+			freeze_message: __("Retomando execução a partir do checkpoint salvo no banco..."),
 		}).then(() => {
-			frappe.show_alert({ message: __("Retomada iniciada! Acompanhe o status na tabela."), indicator: "green" });
+			frappe.show_alert({ message: __("Retomada iniciada! O trabalho salvo está sendo reaproveitado."), indicator: "green" });
 			load();
 		});
 	});
 
-	main.on("click", "[data-resume-qapi]", (ev) => {
+	main.on("click", "[data-edit-blueprint]", (ev) => {
 		ev.stopPropagation();
-		const runName = ev.currentTarget.getAttribute("data-resume-qapi");
+		const runName = ev.currentTarget.getAttribute("data-edit-blueprint");
 		if (!runName) return;
-		frappe.call({
-			method: "trivia_sync.api.resume_qapi_sync",
-			args: { run_name: runName },
-			freeze: true,
-			freeze_message: __("Retomando sincronização QAPI..."),
-		}).then(() => {
-			frappe.show_alert({ message: __("Sincronização QAPI retomada."), indicator: "green" });
-			load();
-		});
+		window.trivia_sync?.reopenCourseRunInBuilder?.(runName, load);
 	});
 
 	main.find('[data-action="create-course"]').on("click", () => {

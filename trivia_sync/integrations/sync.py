@@ -2,6 +2,11 @@ import hashlib
 import json
 import copy
 import frappe
+from trivia_sync.integrations.background import (
+	clear_run_checkpoint_on_complete,
+	load_run_checkpoint,
+	save_run_checkpoint,
+)
 from trivia_sync.integrations.lms_questions import upsert_qapi_lms_question
 from trivia_sync.integrations.normalization import normalize_question, normalize_resource
 from trivia_sync.integrations.ownership import source_fields_changed, update_source_owned_fields
@@ -352,10 +357,17 @@ def reformat_qapi_questions(question_name=None, limit=10000, run_name=None):
 		limit_page_length=limit,
 	)
 	updated = skipped = failed = 0
-	for row in rows:
+	completed_names: set[str] = set(load_run_checkpoint(run_name).get("completed_names") or []) if run_name else set()
+	for idx, row in enumerate(rows, start=1):
+		r_name = row.get("name") if isinstance(row, dict) else getattr(row, "name", None)
+		if r_name and r_name in completed_names:
+			skipped += 1
+			continue
 		try:
 			if not row.get("trivia_raw_payload"):
 				skipped += 1
+				if r_name:
+					completed_names.add(r_name)
 				continue
 			payload = json.loads(row.trivia_raw_payload or "{}")
 			data = normalize_question(payload)
@@ -368,6 +380,14 @@ def reformat_qapi_questions(question_name=None, limit=10000, run_name=None):
 				updated += 1
 			else:
 				skipped += 1
+			if r_name:
+				completed_names.add(r_name)
+			if run_name and idx % 25 == 0:
+				save_run_checkpoint(
+					run_name,
+					{"completed_names": sorted(completed_names)},
+					summary=f"{len(completed_names)}/{len(rows)} questão(ões) verificada(s)",
+				)
 		except Exception as exc:
 			failed += 1
 			frappe.log_error(f"{type(exc).__name__}: {str(exc)[:500]}", "Trivia Sync · reformat LMS question")
@@ -376,7 +396,13 @@ def reformat_qapi_questions(question_name=None, limit=10000, run_name=None):
 		run.records_updated = updated
 		run.records_skipped = skipped
 		run.records_errors = failed
-		run.status = "Partial" if failed else "Completed"
+		if failed:
+			run.status = "Partial"
+			if hasattr(run, "resumable"):
+				run.resumable = 1
+		else:
+			run.status = "Completed"
+			clear_run_checkpoint_on_complete(run_name, summary=f"Reformatadas {updated}/{len(rows)}")
 		run.current_operation = f"Concluído: {updated} atualizada(s), {skipped} ignorada(s)"[:140]
 		run.finished_at = frappe.utils.now_datetime()
 		if getattr(run, "flags", None) is not None:

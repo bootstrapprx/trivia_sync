@@ -88,6 +88,10 @@ def sync_existing_lms_to_trivia(run_name: str | None = None):
 			}
 		else:
 			if not doc.trivia_api_url:
+				run.status = "Error"
+				if hasattr(run, "resumable"):
+					run.resumable = 0
+				run.current_operation = "Erro de configuração: defina a URL da API Trivia360"
 				raise frappe.ValidationError("Configure the Trivia360 API URL.")
 			token = doc.get_password("trivia_api_token") if doc.trivia_api_token else ""
 			response = requests.post(
@@ -103,17 +107,25 @@ def sync_existing_lms_to_trivia(run_name: str | None = None):
 			response.raise_for_status()
 			result = response.json()
 		run.status = "Completed"
+		if hasattr(run, "resumable"):
+			run.resumable = 0
 		run.records_created = len(payload["tracks"])
 		run.records_updated = sum(len(track.get("modules", [])) for track in payload["tracks"])
 		doc.last_lms_sync_at = frappe.utils.now_datetime()
 		doc.save(ignore_permissions=True)
 		return result
 	except Exception:
-		run.status = "Failed"
+		if getattr(run, "status", None) != "Error":
+			run.status = "Failed"
+			if hasattr(run, "resumable"):
+				run.resumable = 1
+			run.current_operation = "Falha de rede/API · pronto para retomar"
 		run.error_log = frappe.get_traceback()
 		frappe.log_error(frappe.get_traceback(), "Trivia Sync · LMS sync")
 		raise
 	finally:
 		run.finished_at = frappe.utils.now_datetime()
+		if getattr(run, "flags", None) is not None:
+			run.flags.ignore_validate = True
 		run.save(ignore_permissions=True)
 		frappe.db.commit()

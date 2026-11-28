@@ -14,6 +14,13 @@ from typing import Any
 import frappe
 import requests
 
+from trivia_sync.integrations.background import (
+	UnrecoverableJobError,
+	clear_run_checkpoint_on_complete,
+	load_run_checkpoint,
+	record_run_outcome_on_failure,
+	save_run_checkpoint,
+)
 from trivia_sync.integrations.lms_questions import (
 	MAX_TITLE_CHARS,
 	apply_explanations_to_lms_question,
@@ -1509,14 +1516,30 @@ def enrich_questions_batch(
 
 	is_existing_run = bool(run_name and hasattr(frappe, "db") and frappe.db.exists("Trivia Sync Run", run_name))
 	run = frappe.get_doc("Trivia Sync Run", run_name) if is_existing_run else frappe.new_doc("Trivia Sync Run")
+	run_id = getattr(run, "name", None)
+	ckpt = load_run_checkpoint(run_id) if is_existing_run and run_id else {}
+	completed_names: set[str] = set(ckpt.get("completed_names") or [])
+
 	run.source = "Athena"
 	run.operation = f"AI batch ({mode})"
 	run.status = "Running"
 	run.started_at = frappe.utils.now_datetime()
 	run.records_received = len(targets)
-	run.current_operation = f"Iniciando lote ({len(targets)} questão(ões))" if targets else "Nenhuma questão pendente no filtro"
+	run.current_operation = (
+		f"Retomando lote ({len(completed_names)}/{len(targets)} já concluídas)"
+		if completed_names
+		else (f"Iniciando lote ({len(targets)} questão(ões))" if targets else "Nenhuma questão pendente no filtro")
+	)
 	run.parameters_json = json.dumps(
-		{"mode": mode, "limit": batch_limit, "include_knowledge": bool(include_knowledge), "force": bool(force), "count": len(targets)},
+		{
+			"question_names": targets,
+			"mode": mode,
+			"limit": batch_limit,
+			"include_knowledge": bool(include_knowledge),
+			"force": bool(force),
+			"filters": filters,
+			"count": len(targets),
+		},
 		ensure_ascii=False,
 	)
 	if getattr(run, "flags", None) is not None:
@@ -1525,11 +1548,16 @@ def enrich_questions_batch(
 		run.save(ignore_permissions=True)
 	else:
 		run.insert(ignore_permissions=True)
+	run_id = getattr(run, "name", None)
 	frappe.db.commit()
 
-	result = {"processed": 0, "enriched": 0, "skipped": 0, "errors": 0, "run": getattr(run, "name", None)}
+	result = {"processed": 0, "enriched": 0, "skipped": 0, "errors": 0, "run": run_id}
 	try:
 		for name in targets:
+			if name in completed_names:
+				result["processed"] += 1
+				result["skipped"] += 1
+				continue
 			run.current_operation = f"Analisando {result['processed'] + 1}/{len(targets)}: {name}"[:140]
 			try:
 				doc = frappe.get_doc("LMS Question", name)
@@ -1618,6 +1646,9 @@ def enrich_questions_batch(
 						_refresh_question_html(doc)
 						doc.save(ignore_permissions=True)
 						result["enriched"] += 1
+				if include_knowledge and mode == "full":
+					pass
+				completed_names.add(name)
 			except Exception:
 				result["errors"] += 1
 				frappe.log_error(frappe.get_traceback(), f"Trivia Sync · AI batch ({mode}) · {name}")
@@ -1628,15 +1659,37 @@ def enrich_questions_batch(
 			if getattr(run, "flags", None) is not None:
 				run.flags.ignore_validate = True
 			run.save(ignore_permissions=True)
+			if run_id:
+				save_run_checkpoint(
+					run_id,
+					{"completed_names": sorted(completed_names)},
+					summary=f"{len(completed_names)}/{len(targets)} questão(ões) concluída(s)",
+				)
 			frappe.db.commit()
-		run.status = "Partial" if result["errors"] else "Completed"
+		if result["errors"]:
+			run.status = "Partial"
+			if hasattr(run, "resumable"):
+				run.resumable = 1
+		else:
+			run.status = "Completed"
+			if run_id:
+				clear_run_checkpoint_on_complete(run_id, summary=f"Lote concluído ({result['enriched']} analisadas)")
 		run.current_operation = f"Concluído: {result['enriched']} analisada(s), {result['skipped']} ignorada(s), {result['errors']} erro(s)"[:140]
 		return result
-	except Exception:
-		run.status = "Failed"
-		run.error_log = frappe.get_traceback()
-		run.current_operation = "Falhou durante execução do lote"
-		frappe.log_error(frappe.get_traceback(), f"Trivia Sync · AI batch ({mode})")
+	except Exception as exc:
+		tb = frappe.get_traceback()
+		frappe.log_error(tb, f"Trivia Sync · AI batch ({mode})")
+		if run_id:
+			record_run_outcome_on_failure(
+				run_id,
+				exc,
+				tb,
+				has_valid_params=bool(targets),
+				checkpoint_summary=f"{len(completed_names)}/{len(targets)} questão(ões) preservada(s)",
+			)
+		else:
+			run.status = "Failed"
+			run.error_log = tb
 		raise
 	finally:
 		run.finished_at = frappe.utils.now_datetime()

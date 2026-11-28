@@ -2,7 +2,13 @@ import json
 
 import frappe
 
-from trivia_sync.integrations.background import has_active_rq_worker
+from trivia_sync.integrations.background import (
+	_ACTIVE_LOCAL_RUNS,
+	_ACTIVE_LOCK,
+	_filter_supported_updates,
+	has_active_rq_worker,
+	is_run_recoverable,
+)
 from trivia_sync.integrations.reconciliation import question_coverage
 
 whitelist = getattr(frappe, "whitelist", lambda: (lambda function: function))
@@ -132,27 +138,83 @@ def metrics():
 	total_questions = _safe_count("LMS Question")
 	enriched_questions = _safe_count("LMS Question", {"trivia_ai_enriched_at": ["is", "set"]})
 	pending_questions = max(total_questions - enriched_questions, 0)
+	run_fields = [
+		"name", "source", "operation", "status", "started_at", "finished_at", "page",
+		"records_created", "records_updated", "records_skipped", "records_errors", "records_received",
+		"endpoint_metrics", "requests_made", "credits_used", "request_budget", "credit_reserve",
+		"current_operation", "resume_operation", "resume_page", "error_log", "parameters_json",
+	]
+	if hasattr(frappe.db, "has_column"):
+		for extra_col in ("resumable", "checkpoint_summary", "heartbeat_at"):
+			try:
+				if frappe.db.has_column("Trivia Sync Run", extra_col):
+					run_fields.append(extra_col)
+			except Exception:
+				pass
 	run_rows = frappe.get_all(
 		"Trivia Sync Run",
-		fields=[
-			"name", "source", "operation", "status", "started_at", "finished_at", "page",
-			"records_created", "records_updated", "records_skipped", "records_errors", "records_received",
-			"endpoint_metrics", "requests_made", "credits_used", "request_budget", "credit_reserve",
-			"current_operation", "resume_operation", "resume_page", "error_log",
-		],
+		fields=run_fields,
 		order_by="creation desc",
 		limit_page_length=12,
 	)
+	now_dt = frappe.utils.now_datetime()
+	rq_online = has_active_rq_worker("long")
+	with _ACTIVE_LOCK:
+		active_local = set(_ACTIVE_LOCAL_RUNS)
+
 	for row in run_rows:
-		raw_err = str(getattr(row, "error_log", None) or (row.get("error_log") if isinstance(row, dict) else "") or "").strip()
+		get_val = (lambda k: row.get(k)) if isinstance(row, dict) else (lambda k: getattr(row, k, None))
+		set_val = (lambda k, v: row.__setitem__(k, v)) if isinstance(row, dict) else (lambda k, v: setattr(row, k, v))
+
+		r_name = get_val("name")
+		r_status = get_val("status")
+		# Auto-reconcile orphaned Running/Queued jobs interrupted by server restart
+		if r_status in ("Running", "Queued") and r_name and r_name not in active_local:
+			ref_t = get_val("heartbeat_at") or get_val("started_at")
+			if hasattr(now_dt, "timestamp") and hasattr(ref_t, "timestamp"):
+				age_s = (now_dt - ref_t).total_seconds()
+				if age_s > (720 if rq_online else 90):
+					p_raw = str(get_val("parameters_json") or "").strip()
+					can_rec = bool((p_raw and p_raw not in ("{}", "null")) or get_val("resume_operation"))
+					new_st = "Failed" if can_rec else "Error"
+					new_op = (
+						"Interrompido por reinício/queda · pronto para retomar"
+						if can_rec
+						else "Execução órfã sem parâmetros salvos"
+					)
+					set_val("status", new_st)
+					set_val("resumable", 1 if can_rec else 0)
+					set_val("current_operation", new_op)
+					if hasattr(frappe.db, "set_value"):
+						try:
+							frappe.db.set_value(
+								"Trivia Sync Run",
+								r_name,
+								_filter_supported_updates(
+									{"status": new_st, "resumable": 1 if can_rec else 0, "current_operation": new_op}
+								),
+								update_modified=False,
+							)
+						except Exception:
+							pass
+
+		raw_err = str(get_val("error_log") or "").strip()
 		snippet = raw_err.splitlines()[-1][:160] if raw_err else ""
-		if isinstance(row, dict):
-			row["error_snippet"] = snippet
-		else:
-			row.error_snippet = snippet
-	running = sum(1 for row in run_rows if row.status == "Running")
-	queued = sum(1 for row in run_rows if row.status == "Queued")
-	failed = sum(1 for row in run_rows if row.status in {"Failed", "Partial"})
+		set_val("error_snippet", snippet)
+		set_val("can_resume", is_run_recoverable(row))
+		p_str = str(get_val("parameters_json") or "").strip()
+		set_val(
+			"has_blueprint",
+			bool(get_val("operation") == "Create LMS Course" and p_str and p_str not in ("{}", "null")),
+		)
+
+	running = sum(1 for row in run_rows if (row.get("status") if isinstance(row, dict) else row.status) == "Running")
+	queued = sum(1 for row in run_rows if (row.get("status") if isinstance(row, dict) else row.status) == "Queued")
+	failed = sum(
+		1
+		for row in run_rows
+		if (row.get("status") if isinstance(row, dict) else row.status) in {"Failed", "Partial", "Error"}
+	)
 	oldest_pending = frappe.get_all(
 		"LMS Question",
 		filters={"trivia_status": "In Preparation"},

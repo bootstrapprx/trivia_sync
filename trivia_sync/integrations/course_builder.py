@@ -9,7 +9,16 @@ from typing import Any
 import frappe
 
 from trivia_sync.integrations.ai_enricher import AIEnrichmentError, get_ai_adapter
-from trivia_sync.integrations.background import create_sync_run, dispatch_background_job
+from trivia_sync.integrations.background import (
+	UnrecoverableJobError,
+	clear_run_checkpoint_on_complete,
+	create_sync_run,
+	dispatch_background_job,
+	load_run_checkpoint,
+	load_run_parameters,
+	record_run_outcome_on_failure,
+	save_run_checkpoint,
+)
 from trivia_sync.integrations.lms_questions import (
 	extract_lms_question_options,
 	strip_question_embeds,
@@ -932,7 +941,11 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 	try:
 		settings = frappe.get_single("Trivia Sync Settings")
 		if not settings.ai_enabled:
-			frappe.throw("Ative a Athena em Trivia Sync Settings antes de gerar um curso.")
+			raise UnrecoverableJobError("Ative a Athena em Trivia Sync Settings antes de gerar um curso.")
+		if p.get("target_course") and not frappe.db.exists("LMS Course", p["target_course"]):
+			raise UnrecoverableJobError(f"Curso de destino '{p['target_course']}' não existe mais.")
+		if not chapters:
+			raise UnrecoverableJobError("A ementa salva não possui capítulos válidos.")
 		adapter = get_ai_adapter(settings)
 
 		methodology_text = _load_methodology(p.get("methodology"))
@@ -953,7 +966,11 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 			for c in chapters
 		]
 
-		generated: dict[str, Any] = cache.get_value(_lessons_key(run_name)) or {}
+		# Load durable checkpoint from MariaDB first (immune to bench clear-cache!), falling back to Redis if present
+		db_ckpt = load_run_checkpoint(run_name)
+		generated: dict[str, Any] = dict(
+			db_ckpt.get("lessons") or cache.get_value(_lessons_key(run_name)) or {}
+		)
 		summaries: list[dict[str, str]] = []
 		done = 0
 
@@ -984,6 +1001,11 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 						adapter, messages, "athena_course_lesson", schema, 5500, validator=_validate_lesson
 					)
 					generated[key] = {"html_content": data["html_content"], "summary": data["summary"]}
+					save_run_checkpoint(
+						run_name,
+						{"lessons": generated},
+						summary=f"{len(generated)}/{total} aula(s) salva(s) no banco",
+					)
 					cache.set_value(_lessons_key(run_name), generated, expires_in_sec=RESUME_TTL)
 				summaries.append({"titulo": les_title, "resumo": generated[key]["summary"]})
 				done += 1
@@ -991,6 +1013,7 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 		_progress(run_name, 95, "Gravando curso, capítulos, aulas e quiz")
 		result = _materialize_course(p, course_title, generated)
 
+		clear_run_checkpoint_on_complete(run_name, summary=f"Curso concluído ({total} aulas)")
 		frappe.db.set_value(
 			"Trivia Sync Run",
 			run_name,
@@ -1019,16 +1042,18 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 		result.pop("records", None)
 		result["model"] = adapter.model
 		return result
-	except Exception:
+	except Exception as exc:
 		tb = traceback.format_exc()
 		frappe.log_error(tb, "Trivia Sync · Athena Course Builder")
-		frappe.db.set_value(
-			"Trivia Sync Run",
+		saved_count = len((load_run_checkpoint(run_name).get("lessons") or {}))
+		ckpt_label = f"{saved_count}/{total} aula(s) preservada(s) no banco" if saved_count else "0 aulas geradas (ementa salva)"
+		record_run_outcome_on_failure(
 			run_name,
-			{"status": "Failed", "error_log": tb, "finished_at": frappe.utils.now_datetime()},
-			update_modified=False,
+			exc,
+			tb,
+			has_valid_params=bool(p and p.get("blueprint")),
+			checkpoint_summary=ckpt_label,
 		)
-		frappe.db.commit()
 		raise
 	finally:
 		fp = p.get("fingerprint")
@@ -1091,12 +1116,17 @@ def _guard_duplicates(p: dict[str, Any], force: bool) -> None:
 		frappe.throw("Já existe uma geração em andamento para esta mesma ementa. Aguarde ela terminar.")
 
 
-def _new_run(status: str = "Queued", current_operation: str = "Na fila para gerar curso...") -> str:
+def _new_run(
+	status: str = "Queued",
+	current_operation: str = "Na fila para gerar curso...",
+	parameters: dict[str, Any] | None = None,
+) -> str:
 	return create_sync_run(
 		source="Athena",
 		operation="Create LMS Course",
 		status=status,
 		current_operation=current_operation,
+		parameters=parameters,
 	)
 
 
@@ -1111,8 +1141,9 @@ def start_course_generation(
 	use_teacher_materials: bool = True,
 	include_quiz: bool = True,
 	force: bool = False,
+	reuse_from_run: str | None = None,
 ) -> dict[str, Any]:
-	"""Enfileira a geração e devolve o nome do Trivia Sync Run para acompanhar o progresso."""
+	"""Enfileira a geração salvando parâmetros e checkpoints de forma durável no MariaDB."""
 	_require_course_role()
 	p = _prepare_params(
 		blueprint,
@@ -1134,7 +1165,18 @@ def start_course_generation(
 		frappe.throw("Ative a Athena em Trivia Sync Settings antes de gerar um curso.")
 
 	course_label = str(p["blueprint"].get("course_title") or p.get("target_course") or "Curso")[:80]
-	run_name = _new_run(status="Queued", current_operation=f"Na fila: {course_label}")
+	run_name = _new_run(status="Queued", current_operation=f"Na fila: {course_label}", parameters=p)
+
+	# If edited from a prior failed/errored run, carry over any already-generated lessons whose titles still match!
+	if reuse_from_run and frappe.db.exists("Trivia Sync Run", reuse_from_run):
+		prior_lessons = load_run_checkpoint(reuse_from_run).get("lessons") or {}
+		if prior_lessons:
+			save_run_checkpoint(
+				run_name,
+				{"lessons": prior_lessons},
+				summary=f"{len(prior_lessons)} aula(s) reaproveitada(s) da execução {reuse_from_run}",
+			)
+
 	cache = frappe.cache()
 	cache.set_value(_lock_key(p["fingerprint"]), run_name, expires_in_sec=LOCK_TTL)
 	cache.set_value(_payload_key(run_name), p, expires_in_sec=RESUME_TTL)
@@ -1153,20 +1195,36 @@ def start_course_generation(
 
 @whitelist()
 def resume_course_generation(run_name: str) -> dict[str, Any]:
-	"""Retoma uma geração que falhou, reaproveitando as aulas já geradas (cache de 24h)."""
+	"""Retoma uma geração em Falha reaproveitando parâmetros e aulas salvas no MariaDB (ou cache Redis)."""
 	_require_course_role()
 	row = frappe.db.get_value("Trivia Sync Run", run_name, ["status", "owner"], as_dict=True)
 	if not row:
 		frappe.throw(f"Execução {run_name} não encontrada.")
 	if row.owner != frappe.session.user and "System Manager" not in frappe.get_roles():
 		frappe.throw("Apenas o autor da execução ou um System Manager pode retomá-la.")
+	if row.status == "Error":
+		frappe.throw(
+			"Esta execução terminou com Erro irrecuperável. Use 'Editar ementa salva' para corrigir os parâmetros."
+		)
 	if row.status != "Failed":
-		frappe.throw("Só é possível retomar execuções com status Failed.")
+		frappe.throw("Só é possível retomar execuções com status Failed (Falha retomável).")
 
 	cache = frappe.cache()
-	params = cache.get_value(_payload_key(run_name))
-	if not params:
-		frappe.throw("O prazo de retomada expirou. Gere o curso novamente.")
+	params = load_run_parameters(run_name) or cache.get_value(_payload_key(run_name))
+	if not params or not isinstance(params, dict) or not params.get("blueprint"):
+		# Mark legacy pre-durable run explicitly as Error so the UI stops offering a dead Resume button
+		record_run_outcome_on_failure(
+			run_name,
+			UnrecoverableJobError("Execução anterior ao checkpoint durável no banco (cache volátil já limpo)."),
+			"Os parâmetros desta execução antiga estavam apenas no cache volátil (limpo por clear-cache/restart). "
+			"A partir de agora todas as novas execuções salvam ementa e aulas de forma durável no MariaDB.",
+			has_valid_params=False,
+			checkpoint_summary="Sem checkpoint durável (execução legada)",
+		)
+		frappe.throw(
+			"Esta execução antiga havia sido gravada antes do checkpoint durável no MariaDB (e o clear-cache limpou o Redis). "
+			"Ela foi reclassificada como Erro; nas novas execuções todas as aulas ficam salvas no banco!"
+		)
 	if cache.get_value(_lock_key(params["fingerprint"])):
 		frappe.throw("Já existe uma geração em andamento para esta mesma ementa.")
 
@@ -1174,7 +1232,7 @@ def resume_course_generation(run_name: str) -> dict[str, Any]:
 	frappe.db.set_value(
 		"Trivia Sync Run",
 		run_name,
-		{"status": "Queued", "current_operation": "Retomando geração..."},
+		{"status": "Queued", "current_operation": "Retomando geração a partir do checkpoint salvo..."},
 		update_modified=False,
 	)
 	frappe.db.commit()
@@ -1187,6 +1245,31 @@ def resume_course_generation(run_name: str) -> dict[str, Any]:
 		run_name=run_name,
 	)
 	return {"run": run_name, "status": "Queued", **dispatched}
+
+
+@whitelist()
+def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
+	"""Return saved blueprint + options from a Trivia Sync Run so the teacher can edit & reuse work in the modal."""
+	_require_course_role()
+	if not run_name or not frappe.db.exists("Trivia Sync Run", run_name):
+		frappe.throw(f"Execução {run_name} não encontrada.")
+	params = load_run_parameters(run_name) or frappe.cache().get_value(_payload_key(run_name)) or {}
+	if not params or not params.get("blueprint"):
+		frappe.throw("Esta execução não possui uma ementa salva no banco para reabrir.")
+	ckpt = load_run_checkpoint(run_name)
+	saved_lessons = ckpt.get("lessons") or {}
+	return {
+		"run_name": run_name,
+		"blueprint": params["blueprint"],
+		"target_course": params.get("target_course") or "",
+		"seed_question": params.get("seed_question") or "",
+		"prompt": params.get("prompt") or "",
+		"level": params.get("level") or "180",
+		"methodology": params.get("methodology") or "",
+		"use_teacher_materials": 1 if params.get("use_teacher_materials", True) else 0,
+		"include_quiz": 1 if params.get("include_quiz", True) else 0,
+		"cached_lessons_count": len(saved_lessons),
+	}
 
 
 @whitelist()
@@ -1230,7 +1313,7 @@ def create_course_from_blueprint(
 		owner_user,
 	)
 	_guard_duplicates(p, force)
-	run_name = _new_run()
+	run_name = _new_run(status="Running", current_operation="Gerando curso (síncrono)...", parameters=p)
 	frappe.cache().set_value(_lock_key(p["fingerprint"]), run_name, expires_in_sec=LOCK_TTL)
 	frappe.db.commit()
 	return _execute_course_build(run_name, p)

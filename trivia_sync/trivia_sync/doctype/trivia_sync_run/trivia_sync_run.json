@@ -25,6 +25,10 @@
     "requests_made",
     "credits_used",
     "current_operation",
+    "resumable",
+    "checkpoint_summary",
+    "heartbeat_at",
+    "checkpoint_json",
     "resume_operation",
     "resume_page"
   ],
@@ -46,7 +50,7 @@
       "fieldname": "status",
       "fieldtype": "Select",
       "label": "Status",
-      "options": "Queued\nRunning\nCompleted\nPartial\nFailed\nBlocked",
+      "options": "Queued\nRunning\nCompleted\nPartial\nFailed\nError\nBlocked",
       "in_list_view": 1
     },
     {
@@ -144,6 +148,33 @@
       "fieldname": "current_operation",
       "fieldtype": "Data",
       "label": "Current operation",
+      "read_only": 1
+    },
+    {
+      "fieldname": "resumable",
+      "fieldtype": "Check",
+      "default": "0",
+      "in_list_view": 1,
+      "label": "Retomável",
+      "read_only": 1
+    },
+    {
+      "fieldname": "checkpoint_summary",
+      "fieldtype": "Data",
+      "label": "Progresso salvo (checkpoint)",
+      "read_only": 1
+    },
+    {
+      "fieldname": "heartbeat_at",
+      "fieldtype": "Datetime",
+      "label": "Último batimento",
+      "read_only": 1
+    },
+    {
+      "fieldname": "checkpoint_json",
+      "fieldtype": "Long Text",
+      "hidden": 1,
+      "label": "Checkpoint durável (JSON)",
       "read_only": 1
     },
     {

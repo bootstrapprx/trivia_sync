@@ -257,6 +257,148 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		self.assertIn("LMS Course", reloaded_doctypes)
 		self.assertIn("Course Chapter", reloaded_doctypes)
 
+	def test_course_resume_survives_redis_cache_clear_via_mariadb_checkpoint(self):
+		seed = self._seed_question()
+		cache = FakeCache()
+		run_store: dict[str, dict] = {}
+		llm_calls = []
+
+		class FakeRunDoc:
+			def __init__(self):
+				self.name = "RUN-DURABLE-1"
+				self.flags = types.SimpleNamespace(ignore_validate=False)
+				self.owner = "professor@example.com"
+
+			def insert(self, ignore_permissions=False):
+				run_store[self.name] = {
+					"name": self.name,
+					"owner": self.owner,
+					"source": getattr(self, "source", ""),
+					"operation": getattr(self, "operation", ""),
+					"status": getattr(self, "status", "Queued"),
+					"parameters_json": getattr(self, "parameters_json", ""),
+					"checkpoint_json": getattr(self, "checkpoint_json", None),
+					"checkpoint_summary": getattr(self, "checkpoint_summary", ""),
+					"resumable": getattr(self, "resumable", 0),
+				}
+				return self
+
+		class FakeCourseEntity:
+			def __init__(self, doctype):
+				self.doctype = doctype
+				self.name = f"{doctype}-1"
+				self.chapters = []
+				self.lessons = []
+				self.questions = []
+				self.instructors = []
+				self.include_in_preview = 0
+				self.quiz_id = None
+				self.image = None
+				self.total_marks = 0
+
+			def reload(self):
+				return self
+
+			def append(self, table, row):
+				getattr(self, table).append(types.SimpleNamespace(**row))
+
+			def insert(self, ignore_permissions=False):
+				return self
+
+			def save(self, ignore_permissions=False):
+				return self
+
+		def fake_get_value(dt, name, field, as_dict=False):
+			if dt == "Trivia Sync Run":
+				row = run_store.get(name)
+				if not row:
+					return None
+				if isinstance(field, list):
+					out = {f: row.get(f) for f in field}
+					return types.SimpleNamespace(**out) if as_dict else out
+				return row.get(field)
+			return None
+
+		def fake_set_value(dt, name, field_or_dict, val=None, **kw):
+			if dt == "Trivia Sync Run" and name in run_store:
+				if isinstance(field_or_dict, dict):
+					run_store[name].update(field_or_dict)
+				else:
+					run_store[name][field_or_dict] = val
+
+		frappe = self.module.frappe
+		frappe.get_single = lambda name: FakeSettings()
+		frappe.cache = lambda: cache
+		frappe.get_roles = lambda *a: ["System Manager"]
+		frappe.new_doc = lambda dt: FakeRunDoc() if dt == "Trivia Sync Run" else FakeCourseEntity(dt)
+		frappe.db = types.SimpleNamespace(
+			has_column=lambda dt, col: True,
+			exists=lambda dt, name=None: (name == seed.name) if dt == "LMS Question" else (name in run_store if dt == "Trivia Sync Run" else False),
+			commit=lambda: None,
+			savepoint=lambda sp: None,
+			rollback=lambda **kw: None,
+			get_value=fake_get_value,
+			set_value=fake_set_value,
+		)
+		frappe.get_doc = lambda dt, name: seed
+		frappe.get_all = lambda *a, **k: []
+
+		long_html = "<h2>Aula Completa</h2><p>" + ("Conteúdo jurídico aprofundado sem mencionar resposta direta. " * 10) + "</p>"
+
+		class FlakyMaterializeAdapter:
+			model = "athena-durable"
+
+			def _chat_json(self, messages, schema_name, schema, max_tokens):
+				llm_calls.append(1)
+				return {"html_content": long_html, "summary": "Resumo salvo."}
+
+		blueprint = {
+			"course_title": "Curso Durável no Banco",
+			"short_introduction": "Introdução curta do curso.",
+			"course_description": "<p>Descrição longa do curso.</p>",
+			"chapters": [
+				{
+					"title": "Capítulo Único",
+					"description": "Base legal",
+					"lessons": [
+						{"title": "Aula 1", "objective": "Objetivo 1", "key_points": ["A", "B"]},
+						{"title": "Aula 2", "objective": "Objetivo 2", "key_points": ["C", "D"]},
+					],
+				}
+			],
+			"quiz_title": "Quiz Final",
+			"recommended_question_names": [],
+		}
+
+		# Attempt 1: Both lessons generate & checkpoint into MariaDB, then _materialize_course fails transiently!
+		with patch.object(self.module, "get_ai_adapter", return_value=FlakyMaterializeAdapter()), patch.object(
+			self.module, "_materialize_course", side_effect=RuntimeError("Transient DB lock")
+		), self.assertRaises(RuntimeError):
+			self.module.create_course_from_blueprint(blueprint=blueprint, seed_question=seed.name, include_quiz=False)
+
+		self.assertEqual(len(llm_calls), 2)
+		self.assertEqual(run_store["RUN-DURABLE-1"]["status"], "Failed")
+		self.assertEqual(run_store["RUN-DURABLE-1"]["resumable"], 1)
+
+		# Simulate `bench clear-cache` wiping Redis completely!
+		cache.data.clear()
+
+		# Attempt 2: Resume from MariaDB checkpoint -> ZERO new LLM calls needed, completes and clears heavy checkpoint!
+		dispatched_runs = []
+		with patch.object(self.module, "get_ai_adapter", return_value=FlakyMaterializeAdapter()), patch.object(
+			self.module,
+			"dispatch_background_job",
+			side_effect=lambda target, kwargs=None, **rest: (self.module._run_course_job(**kwargs), dispatched_runs.append(1), {"queued": True})[2],
+		):
+			self.module.resume_course_generation("RUN-DURABLE-1")
+
+		self.assertEqual(len(dispatched_runs), 1)
+		# Still 2 total LLM calls — both lessons were reused from MariaDB checkpoint_json!
+		self.assertEqual(len(llm_calls), 2)
+		self.assertEqual(run_store["RUN-DURABLE-1"]["status"], "Completed")
+		self.assertIsNone(run_store["RUN-DURABLE-1"]["checkpoint_json"])
+		self.assertEqual(run_store["RUN-DURABLE-1"]["resumable"], 0)
+
 
 if __name__ == "__main__":
 	unittest.main()

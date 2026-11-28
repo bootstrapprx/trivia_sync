@@ -11,8 +11,44 @@
 
 	const esc = (v) => frappe.utils.escape_html(String(v ?? ""));
 
+	window.trivia_sync.reopenCourseRunInBuilder = (runName, onCreated) => {
+		if (!runName) return;
+		frappe.call({
+			method: "trivia_sync.api.get_saved_athena_course_blueprint",
+			args: { run_name: runName },
+			freeze: true,
+			freeze_message: __("Carregando ementa e progresso salvos..."),
+		}).then(({ message }) => {
+			if (!message?.blueprint) return;
+			window.trivia_sync.openAthenaCourseBuilder({
+				seedQuestion: message.seed_question || "",
+				targetCourse: message.target_course || "",
+				defaultPrompt: message.prompt || "",
+				defaultLevel: message.level || "180",
+				defaultMethodology: message.methodology || "",
+				useTeacherMaterials: message.use_teacher_materials,
+				includeQuiz: message.include_quiz,
+				initialBlueprint: message.blueprint,
+				cachedLessonsCount: message.cached_lessons_count || 0,
+				reuseFromRun: runName,
+				onCreated,
+			});
+		});
+	};
+
 	window.trivia_sync.openAthenaCourseBuilder = (options = {}) => {
-		let currentPlan = null;
+		let currentPlan = options.initialBlueprint
+			? {
+					blueprint: JSON.parse(JSON.stringify(options.initialBlueprint)),
+					bank_candidates: (options.initialBlueprint.recommended_question_names || []).map((qName) => ({
+						name: qName,
+						qcode: qName,
+						title: __("Questão selecionada anteriormente"),
+					})),
+					model: "checkpoint",
+					cachedLessonsCount: options.cachedLessonsCount || 0,
+			  }
+			: null;
 
 		const dialog = new frappe.ui.Dialog({
 			title: options.targetCourse
@@ -73,7 +109,7 @@
 						{ label: __("180 · Intermediário (1–2 capítulos, 3–5 aulas)"), value: "180" },
 						{ label: __("360 · Completo (2–3 capítulos, 5–8 aulas)"), value: "360" },
 					],
-					default: "180",
+					default: options.defaultLevel || "180",
 					reqd: 1,
 				},
 				{
@@ -81,6 +117,7 @@
 					fieldtype: "Link",
 					options: "Trivia Methodology",
 					label: __("Metodologia (opcional)"),
+					default: options.defaultMethodology || "",
 				},
 				{
 					fieldname: "col_break_2",
@@ -90,13 +127,13 @@
 					fieldname: "use_teacher_materials",
 					fieldtype: "Check",
 					label: __("Usar meu Comentário do Professor e Páginas de Conhecimento como base didática"),
-					default: 1,
+					default: options.useTeacherMaterials !== undefined ? options.useTeacherMaterials : 1,
 				},
 				{
 					fieldname: "include_quiz",
 					fieldtype: "Check",
 					label: __("Criar aula prática final com LMS Quiz usando questões Prontas do banco"),
-					default: 1,
+					default: options.includeQuiz !== undefined ? options.includeQuiz : 1,
 				},
 				{
 					fieldname: "sec_blueprint",
@@ -196,6 +233,7 @@
 
 			dialog.fields_dict.blueprint_html.$wrapper.html(`
 				<div class="p-3 rounded border" style="background: var(--control-bg);">
+					${currentPlan.cachedLessonsCount ? `<div class="alert alert-success py-2 small mb-3"><strong>${__("Progresso preservado:")}</strong> ${__("{0} aula(s) já redigida(s) no checkpoint serão reaproveitadas automaticamente.", [currentPlan.cachedLessonsCount])}</div>` : ""}
 					<div class="d-flex flex-wrap justify-content-between align-items-center mb-3" style="gap: 8px;">
 						<span class="indicator-pill blue">${__("Ementa gerada pela Athena")} (${esc(currentPlan.model)})</span>
 						<span class="text-muted small">${__("{0} capítulo(s) · {1} aula(s) teórica(s)", [(bp.chapters || []).length, totalLessons])}</span>
@@ -337,6 +375,7 @@
 				methodology: values.methodology || null,
 				use_teacher_materials: values.use_teacher_materials ? 1 : 0,
 				include_quiz: values.include_quiz ? 1 : 0,
+				reuse_from_run: options.reuseFromRun || null,
 			};
 
 			if (runBg) {
@@ -411,5 +450,8 @@
 		});
 
 		dialog.show();
+		if (currentPlan) {
+			renderBlueprintEditor();
+		}
 	};
 })();

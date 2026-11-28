@@ -130,6 +130,7 @@ doctype_js = {
 	"Trivia Study Guide Recipe": "public/js/trivia_study_guide_recipe.js",
 	"Trivia Contest": "public/js/trivia_contest.js",
 	"Trivia Knowledge Page": "public/js/trivia_knowledge_page.js",
+	"Trivia Sync Run": "public/js/trivia_sync_run.js",
 }
 doctype_list_js = {
 	"LMS Question": "public/js/lms_question_list.js",
@@ -141,7 +142,7 @@ app_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
 	"/assets/trivia_sync/js/math_renderer.js?v=2",
 	"/assets/trivia_sync/js/exam_importer.js",
-	"/assets/trivia_sync/js/course_builder.js?v=2",
+	"/assets/trivia_sync/js/course_builder.js?v=3",
 ]
 web_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",

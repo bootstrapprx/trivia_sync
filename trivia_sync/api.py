@@ -27,10 +27,15 @@ from trivia_sync.integrations.exam_importer import (
 	preview_ready_exam as preview_ready_exam_payload,
 )
 from trivia_sync.integrations.exams import build_lms_quiz_from_bank
-from trivia_sync.integrations.background import create_sync_run, dispatch_background_job
+from trivia_sync.integrations.background import (
+	create_sync_run,
+	dispatch_background_job,
+	resume_sync_run as execute_unified_resume,
+)
 from trivia_sync.integrations.course_builder import (
 	create_course_from_blueprint as materialize_athena_course,
 	get_course_run_status as fetch_athena_course_run_status,
+	get_saved_course_blueprint as fetch_saved_athena_course_blueprint,
 	plan_course_blueprint as build_athena_course_blueprint,
 	resume_course_generation as restart_athena_course_generation,
 	start_course_generation as launch_athena_course_generation,
@@ -281,6 +286,7 @@ def enqueue_qapi_reformat(limit=10000):
 		operation="QAPI reformat",
 		status="Queued",
 		current_operation=f"Na fila: reprocessar formatação QAPI (até {parsed_limit})",
+		parameters={"limit": parsed_limit},
 	)
 	job_name = f"trivia_sync_reformat_{uuid.uuid4().hex[:10]}"
 	return dispatch_background_job(
@@ -457,10 +463,12 @@ def enqueue_ai_batch(question_names=None, mode="full", limit=None, include_knowl
 		status="Queued",
 		current_operation=f"Na fila: lote Athena ({mode}, até {effective_limit} questões)",
 		parameters={
+			"question_names": question_names or None,
 			"mode": mode,
 			"limit": effective_limit,
 			"include_knowledge": bool(cint(include_knowledge)),
 			"force": bool(cint(force)),
+			"filters": filters or None,
 			"selected_count": len(question_names or []),
 		},
 	)
@@ -754,6 +762,7 @@ def enqueue_athena_course(
 	use_teacher_materials=1,
 	include_quiz=1,
 	force=0,
+	reuse_from_run=None,
 ):
 	return launch_athena_course_generation(
 		blueprint=blueprint,
@@ -765,6 +774,7 @@ def enqueue_athena_course(
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		include_quiz=bool(cint(include_quiz)),
 		force=bool(cint(force)),
+		reuse_from_run=reuse_from_run or None,
 	)
 
 
@@ -774,5 +784,16 @@ def get_athena_course_run_status(run_name):
 
 
 @frappe.whitelist()
+def get_saved_athena_course_blueprint(run_name):
+	return fetch_saved_athena_course_blueprint(run_name)
+
+
+@frappe.whitelist()
 def resume_athena_course(run_name):
 	return restart_athena_course_generation(run_name)
+
+
+@frappe.whitelist()
+def resume_run(run_name, budget=None):
+	parsed_budget = None if budget in (None, "") else cint(budget)
+	return execute_unified_resume(run_name, budget=parsed_budget)
