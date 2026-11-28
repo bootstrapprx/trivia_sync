@@ -6,6 +6,8 @@ from frappe.utils import cint
 BRAND_NAME = "Trivia Concursos"
 BRAND_SHORT_NAME = "Trivia"
 ADMIN_APP_TITLE = "Gestão de Concursos"
+STUDENT_APP_URL = "https://trivia.kodoo.online"
+MASTER_PORTAL_DOMAIN = "kodoo.online"
 THEME_COLOR = "#08245A"
 BRAND_DESCRIPTION = (
 	"Plataforma de preparação, questões comentadas, simulados e trilhas dirigidas para concursos públicos."
@@ -309,6 +311,12 @@ def update_website_context(context):
 	context["footer_logo"] = LOGO_FULL_URL
 	context["footer_powered"] = " "
 	context["copyright"] = BRAND_NAME
+	context["student_portal_url"] = STUDENT_APP_URL
+
+	req = getattr(getattr(frappe, "local", None), "request", None)
+	host = str(getattr(req, "host", "") or "").split(":", 1)[0].lower()
+	if host == MASTER_PORTAL_DOMAIN or host.endswith(f".{MASTER_PORTAL_DOMAIN}") and host != "trivia.kodoo.online":
+		context["portal_role_hint"] = "Estúdio Editorial & ProfessorAdm · Kodoo"
 
 	if path in ("/login", "/update-password"):
 		context["logo"] = LOGO_FULL_URL

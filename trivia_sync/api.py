@@ -40,7 +40,11 @@ from trivia_sync.integrations.course_builder import (
 	resume_course_generation as restart_athena_course_generation,
 	start_course_generation as launch_athena_course_generation,
 )
-from trivia_sync.integrations.frappe_lms import sync_existing_lms_to_trivia
+from trivia_sync.integrations.frappe_lms import (
+	build_lms_payload,
+	resolve_trivia_role,
+	sync_existing_lms_to_trivia,
+)
 from trivia_sync.integrations.knowledge import (
 	get_knowledge_page_backlinks,
 	get_question_knowledge_pages,
@@ -797,3 +801,33 @@ def resume_athena_course(run_name):
 def resume_run(run_name, budget=None):
 	parsed_budget = None if budget in (None, "") else cint(budget)
 	return execute_unified_resume(run_name, budget=parsed_budget)
+
+
+@frappe.whitelist()
+def get_session_identity():
+	user = getattr(getattr(frappe, "session", None), "user", None)
+	if not user or user == "Guest":
+		frappe.throw("Authentication required.", frappe.PermissionError)
+	raw_roles = list(frappe.get_roles(user) or [])
+	full_name = None
+	if hasattr(frappe, "db") and frappe.db:
+		full_name = frappe.db.get_value("User", user, "full_name")
+	if not full_name and hasattr(frappe, "utils") and hasattr(frappe.utils, "get_fullname"):
+		full_name = frappe.utils.get_fullname(user)
+	return {
+		"email": user,
+		"full_name": full_name or user,
+		"roles": sorted({str(r) for r in raw_roles if r}),
+		"trivia_role": resolve_trivia_role(raw_roles),
+		"student_portal_url": "https://trivia.kodoo.online",
+	}
+
+
+@frappe.whitelist()
+def export_trivia_catalog(max_courses=50, max_questions=2000, include_materials=1):
+	frappe.only_for(("System Manager", "Trivia Integrator", "Trivia Editor", "Trivia Reviewer", "Course Creator"))
+	return build_lms_payload(
+		max_courses=max(1, min(cint(max_courses or 50), 200)),
+		max_questions=max(0, min(cint(max_questions or 2000), 5000)),
+		include_materials=bool(cint(include_materials)),
+	)
