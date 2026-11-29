@@ -110,7 +110,13 @@ override_whitelisted_methods = {
 	"lms.lms.api.get_branding": "trivia_sync.whitelabel.get_branding",
 }
 
-scheduler_events = {"hourly_long": ["trivia_sync.scheduler.run_qapi_sync_if_enabled"]}
+scheduler_events = {
+	"daily_long": ["trivia_sync.scheduler.run_lms_sync_daily"],
+	"hourly_long": [
+		"trivia_sync.scheduler.run_qapi_sync_if_enabled",
+		"trivia_sync.scheduler.run_lms_sync_if_enabled",
+	],
+}
 doc_events = {
 	"LMS Question": {
 		"before_validate": "trivia_sync.integrations.lms_questions.sync_lms_question_title",

@@ -20,15 +20,21 @@ def run_qapi_sync_if_enabled():
 		)
 
 
+def _enqueue_lms_sync():
+	frappe.enqueue(
+		"trivia_sync.integrations.frappe_lms.sync_existing_lms_to_trivia",
+		queue="long",
+		job_name="trivia_sync_lms_to_trivia",
+	)
+
+
+def run_lms_sync_daily():
+	settings = _settings()
+	if settings and settings.lms_sync_enabled and settings.lms_sync_frequency == "Daily":
+		_enqueue_lms_sync()
+
+
 def run_lms_sync_if_enabled():
 	settings = _settings()
-	if (
-		settings
-		and settings.lms_sync_enabled
-		and settings.lms_sync_frequency in ("Daily", "Every scheduler tick")
-	):
-		frappe.enqueue(
-			"trivia_sync.integrations.frappe_lms.sync_existing_lms_to_trivia",
-			queue="long",
-			job_name="trivia_sync_lms_to_trivia",
-		)
+	if settings and settings.lms_sync_enabled and settings.lms_sync_frequency == "Every scheduler tick":
+		_enqueue_lms_sync()
