@@ -1,0 +1,74 @@
+{% extends "templates/web.html" %}
+
+{% block page_content %}
+<main class="container py-5" style="max-width: 1040px;">
+	<header class="mb-4 pb-3 border-bottom">
+		<p class="text-uppercase small text-muted mb-1">Athena · Painel pessoal</p>
+		<h1 class="h2 mb-2">Meu aprendizado</h1>
+		<p class="text-muted mb-0">Resumo das suas respostas escritas às atividades de reflexão nos últimos {{ analytics.window_days }} dias.</p>
+	</header>
+
+	<div class="alert alert-info" role="note">
+		<strong>Como interpretar:</strong> estes dados contam reflexões registradas e avaliações geradas pela Athena. Não incluem tentativas de quizzes do LMS e não medem domínio ou proficiência. Uma resposta parcial ou incorreta é um convite para revisar, não um diagnóstico de dificuldade.
+	</div>
+
+	{% if analytics.limit_reached %}
+		<div class="alert alert-warning" role="status">O painel mostra as {{ analytics.sample_size }} reflexões mais recentes da janela. Use essa amostra como resumo, não como contagem completa.</div>
+	{% endif %}
+
+	<section class="row mb-4" aria-label="Resumo das reflexões">
+		<div class="col-6 col-lg-3 mb-3">
+			<div class="border rounded p-3 h-100"><div class="small text-muted">Reflexões registradas</div><div class="h3 mb-0">{{ analytics.reflection_count }}</div></div>
+		</div>
+		<div class="col-6 col-lg-3 mb-3">
+			<div class="border rounded p-3 h-100"><div class="small text-muted">Questões distintas</div><div class="h3 mb-0">{{ analytics.question_count }}</div></div>
+		</div>
+		<div class="col-6 col-lg-3 mb-3">
+			<div class="border rounded p-3 h-100"><div class="small text-muted">Marcadas “Correta”</div><div class="h3 mb-0">{{ analytics.verdict_counts["Correta"] }}</div></div>
+		</div>
+		<div class="col-6 col-lg-3 mb-3">
+			<div class="border rounded p-3 h-100"><div class="small text-muted">Parciais ou incorretas</div><div class="h3 mb-0">{{ analytics.verdict_counts["Parcialmente correta"] + analytics.verdict_counts["Incorreta"] }}</div></div>
+		</div>
+	</section>
+
+	<section class="mb-5" aria-labelledby="reflection-objectives-heading">
+		<h2 class="h4" id="reflection-objectives-heading">Atividade por objetivo</h2>
+		<p class="text-muted small">Os objetivos vêm dos metadados das questões. “Parciais/incorretas” conta avaliações da Athena associadas a cada objetivo; não representa um nível de domínio.</p>
+		{% if analytics.objectives %}
+			<div class="table-responsive">
+				<table class="table table-bordered table-sm">
+					<thead><tr><th scope="col">Objetivo ou tema</th><th scope="col">Reflexões</th><th scope="col">Questões</th><th scope="col">Parciais/incorretas</th></tr></thead>
+					<tbody>
+						{% for item in analytics.objectives %}
+							<tr>
+								<th scope="row">{{ item.objective }}</th>
+								<td>{{ item.attempt_count }}</td>
+								<td>{{ item.question_count }}</td>
+								<td>{{ item.follow_up_signals }}</td>
+							</tr>
+						{% endfor %}
+					</tbody>
+				</table>
+			</div>
+		{% else %}
+			<div class="border rounded p-4 text-center text-muted">Ainda não há reflexões registradas nesta janela. Quando uma questão tiver um desafio do professor, envie uma resposta para começar seu histórico.</div>
+		{% endif %}
+	</section>
+
+	{% if analytics.recent %}
+		<section aria-labelledby="recent-reflections-heading">
+			<h2 class="h4" id="recent-reflections-heading">Reflexões recentes</h2>
+			<div class="list-group">
+				{% for item in analytics.recent %}
+					<div class="list-group-item d-flex flex-wrap justify-content-between align-items-start" style="gap: 10px;">
+						<div><a href="/aprofundar?q={{ item.question_name | urlencode }}">{{ item.title }}</a><div class="small text-muted">{{ item.objective }}</div></div>
+						<div class="text-right"><span class="badge badge-secondary">{{ item.verdict }}</span><div class="small text-muted mt-1">{{ item.submitted_at }}</div></div>
+					</div>
+				{% endfor %}
+			</div>
+		</section>
+	{% endif %}
+
+	<footer class="small text-muted mt-4">As tentativas são privadas para sua conta neste painel. O resumo considera somente as reflexões salvas e não reutiliza o texto das suas respostas.</footer>
+</main>
+{% endblock %}

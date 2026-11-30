@@ -53,7 +53,8 @@ Question difficulty, conceptual difficulty, lesson difficulty, course complexity
 - **Lesson writer (`course_builder.py`):** respect the chosen cognitive objective and sequence; avoid repetitive narration and unsupported details; use summaries for continuity.
 - **Study-guide/lesson generator (`learning_content.py`):** passes depth and methodology through the shared material adapter, so the same cognitive definitions apply without adding a second competing rubric.
 - **Assessment/reflection:** retain current LMS quiz and reflection persistence. Reflection generation now receives available question options, registered key state, explanations, and supporting text as evaluation evidence; this improves grounding but is not a formal grading rubric.
-- **UI (`public/js/course_builder.js`):** name the depth choices by their learning outcome, not by chapter or lesson count.
+- **Student analytics (`student_analytics.py` and `/meu_aprendizado`):** summarize only the logged-in student's own saved reflection verdicts from the last 90 days, associated with question objectives where available. The view reports observed activity, not quiz scores, competence, or mastery, and does not expose written answers.
+- **UI (`public/js/course_builder.js` and `templates/pages/meu_aprendizado.html`):** name course depth choices by learning outcome; label reflection summaries as limited activity signals rather than mastery indicators.
 
 No new DocTypes or migrations are introduced.
 
@@ -62,8 +63,8 @@ No new DocTypes or migrations are introduced.
 - **Critical:** prevent unsupported explanations or false certainty from being required; make the learning depths cognitive objectives; prevent an empty course quiz selection from being replaced with unrelated items. These are corrected in the shared prompts and planner behavior.
 - **High:** use consistent depth guidance in course/material generators; remove lesson-length pressure; avoid automatic unsupported concept relationships; ensure linked knowledge used as reviewed source context has been published. These are corrected in the implementation.
 - **Medium:** strengthen tests for cognitive differentiation, concise lesson acceptance, evidence-gated distractors, and non-arbitrary knowledge relationships; maintain existing API/persistence contracts.
-- **Medium:** improve alignment between course lesson objectives and quiz items. Implemented in the follow-up branch by including each available question's stored learning objective in the planning context and instructing selection for coverage across distinct lesson competencies. This remains model-mediated selection rather than deterministic coverage scoring.
-- **Low / future:** objective-level mastery reporting, misconception-specific learner remediation, spaced retrieval, a typed knowledge-dependency graph, model-based semantic deduplication, and separate question depth metadata. These would require broader UI/data behavior and are not part of this focused overhaul.
+- **Medium:** align quiz items to course lesson objectives, and provide privacy-scoped summaries of a student's own reflection activity. These are implemented using available question metadata and existing reflection records. Quiz selection remains model-mediated, and reflection verdicts are signals rather than validated mastery measures.
+- **Low / future:** objective-level mastery reporting based on LMS quiz attempts, misconception-specific learner remediation, spaced retrieval, a typed knowledge-dependency graph, model-based semantic deduplication, and separate question depth metadata. These require stronger assessment evidence or broader UI/data behavior and are not represented by the reflection-only dashboard.
 
 ## Validation and limitations
 
