@@ -63,10 +63,28 @@ class TestAIEnricher(unittest.TestCase):
 		payload = {"choices": [{"message": {"content": json.dumps({"difficulty_stars": 5, "difficulty_label": "Muito difícil", "reason": "Exige múltiplas inferências e domínio específico.", "learning_objective": "Aplicar o princípio ao caso concreto.", "topics": ["Princípios"]})}}]}
 		with patch.object(self.module.requests, "post", return_value=FakeResponse(payload)) as post:
 			result = self.module.OpenAICompatibleAdapter(FakeSettings()).enrich(self.question())
-		request = post.call_args.kwargs["json"]
-		self.assertEqual(result["difficulty_stars"], 5)
-		self.assertEqual(result["model"], "test-model")
-		self.assertTrue(request["response_format"]["json_schema"]["strict"])
+			request = post.call_args.kwargs["json"]
+			self.assertEqual(result["difficulty_stars"], 5)
+			self.assertEqual(result["model"], "test-model")
+			self.assertTrue(request["response_format"]["json_schema"]["strict"])
+
+	def test_material_prompts_distinguish_cognitive_depth_without_length_targets(self):
+		prompts = {
+			level: self.module._build_material_messages("fontes: conceitos", level, "lesson")[0][0]["content"]
+			for level in ("mais", "180", "360")
+		}
+		self.assertIn("reconhecimento", prompts["mais"].lower())
+		self.assertIn("transferir", prompts["180"].lower())
+		self.assertIn("limites", prompts["360"].lower())
+		self.assertEqual(len(set(prompts.values())), 3)
+		self.assertTrue(all("contagem de palavras" in prompt.lower() for prompt in prompts.values()))
+		self.assertTrue(all("não invente" in prompt.lower() for prompt in prompts.values()))
+
+	def test_distractor_prompt_allows_uncertainty_instead_of_fabricating_a_misconception(self):
+		messages, _, _ = self.module._build_option_explanations_messages(self.question())
+		prompt = messages[0]["content"].lower()
+		self.assertIn("só atribua um erro conceitual", prompt)
+		self.assertIn("não pode ser determinada com segurança", prompt)
 
 	def test_enrich_rejects_invalid_star_range(self):
 		payload = {"choices": [{"message": {"content": json.dumps({"difficulty_stars": 6, "difficulty_label": "Muito difícil", "reason": "Texto suficientemente longo para passar.", "learning_objective": "Objetivo válido.", "topics": []})}}]}

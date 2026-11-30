@@ -130,20 +130,6 @@ def link_knowledge_concepts(question, concepts: list[dict], ai_model: str | None
 			except Exception:
 				pass
 
-	# Cross-link multiple main concepts discovered for the same question
-	if len(main_pages) > 1:
-		for page_name in main_pages:
-			try:
-				doc = frappe.get_doc("Trivia Knowledge Page", page_name)
-				changed = False
-				for other in main_pages:
-					if other != page_name and _append_unique_knowledge_link(doc, "related_concepts", other):
-						changed = True
-				if changed:
-					doc.save(ignore_permissions=True)
-			except Exception:
-				pass
-
 	return {
 		"knowledge_pages_linked": linked,
 		"knowledge_pages_created": list(dict.fromkeys(created)),

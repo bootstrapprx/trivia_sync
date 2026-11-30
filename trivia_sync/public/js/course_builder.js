@@ -105,9 +105,9 @@
 					fieldtype: "Select",
 					label: __("Profundidade do curso"),
 					options: [
-						{ label: __("mais · Enxuto (1 capítulo, 2–3 aulas)"), value: "mais" },
-						{ label: __("180 · Intermediário (1–2 capítulos, 3–5 aulas)"), value: "180" },
-						{ label: __("360 · Completo (2–3 capítulos, 5–8 aulas)"), value: "360" },
+						{ label: __("mais · Reconhecer e compreender"), value: "mais" },
+						{ label: __("180 · Aplicar e justificar"), value: "180" },
+						{ label: __("360 · Fundamentos, limites e análise crítica"), value: "360" },
 					],
 					default: options.defaultLevel || "180",
 					reqd: 1,

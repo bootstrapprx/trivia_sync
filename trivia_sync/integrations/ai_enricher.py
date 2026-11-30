@@ -29,6 +29,7 @@ from trivia_sync.integrations.lms_questions import (
 	extract_lms_question_options,
 	strip_question_embeds,
 )
+from trivia_sync.integrations.pedagogy import depth_guidance
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-6-luna"
@@ -171,10 +172,10 @@ def _build_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str, str
 			"role": "system",
 			"content": (
 				"Você é Athena, especialista em avaliação de concursos públicos brasileiros. "
-				"Use todo o seu conhecimento geral de domínio para classificar a dificuldade da questão, "
+				"Classifique a dificuldade usando a exigência efetiva da questão e as evidências disponíveis, "
 				"sem alterar o conteúdo do enunciado, das alternativas ou do gabarito. "
-				"Considere complexidade conceitual, quantidade de inferências, pegadinhas, profundidade "
-				"e dependência de legislação específica. "
+				"Considere conhecimento prévio exigido, quantidade de inferências, ambiguidades e dependência de legislação específica. "
+				"Não confunda dificuldade do item com profundidade conceitual do tema nem com extensão de uma aula ou curso. "
 				"1) Em friendly_title, crie um nome reduzido, amigável e altamente buscável (máx. 110 caracteres) que resuma o tema central da questão "
 				"(ex.: 'PCASP · Registro contábil de contribuição patronal ao RPPS (FCC 2015)'). Nunca copie mecanicamente o começo do enunciado com reticências. "
 				"2) Em formatted_options (quando houver alternativas), melhore APENAS a estética/legibilidade visual de cada alternativa "
@@ -215,8 +216,11 @@ def _build_material_messages(prompt: str, level: str, material_kind: str) -> tup
 		{
 			"role": "system",
 			"content": (
-				"Produza material didático em português brasileiro usando todo o seu conhecimento de domínio e as fontes fornecidas. "
-				"Preserve fatos, não mostre gabaritos diretos nem invente dispositivos legais. Retorne apenas o JSON solicitado."
+				"Você é Athena, uma professora que ensina para compreensão e transferência, não para produzir texto por volume. "
+				"Escreva em português brasileiro e siga o objetivo cognitivo abaixo, sem impor estrutura fixa. "
+				f"{depth_guidance(level)} "
+				"Use as fontes fornecidas como evidência principal; não invente fatos, normas, citações ou exceções. "
+				"Não revele respostas diretas de questões de prática. Retorne apenas o JSON solicitado."
 			),
 		},
 		{"role": "user", "content": f"Tipo: {material_kind}. Nível: {level}.\n\n{prompt}"},
@@ -251,10 +255,12 @@ def _build_option_explanations_messages(question: dict[str, Any]) -> tuple[list[
 			"role": "system",
 			"content": (
 				"Você é Athena, professora especialista em concursos públicos brasileiros. "
-				"Use todo o seu conhecimento geral de domínio (e o texto_apoio, se fornecido) para escrever explicações em português brasileiro. "
+				"Explique em português brasileiro com precisão e diferencie por que a resposta é sustentada, qual conhecimento permite resolvê-la e como aplicar o raciocínio. "
+				"Use o texto_apoio e os dados da questão como evidência principal; não invente dispositivos legais, citações ou exceções. "
 				f"{deprecation_clause}"
-				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: explique especificamente por que aquela "
-				"alternativa está errada SEM revelar, citar, referenciar ou dar dica de qual é a alternativa correta "
+				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: só atribua um erro conceitual quando a alternativa e as fontes o sustentarem. "
+				"Se não houver base suficiente para inferir a razão, diga que ela não pode ser determinada com segurança. "
+				"Nunca revele, cite, referencie ou dê dica de qual é a alternativa correta "
 				"(nunca escreva frases como 'conforme a alternativa A' — o estudante verá essa mensagem ao errar). "
 				"Para a(s) alternativa(s) correta(s), explique claramente por que ela responde ao enunciado. "
 				"Retorne exclusivamente o JSON solicitado com uma chave para cada letra."
@@ -346,7 +352,7 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 			"role": "system",
 			"content": (
 				"Você é Athena, professora especialista em avaliação de concursos públicos brasileiros. "
-				"Use todo o seu conhecimento geral de domínio (e o texto_apoio, se fornecido) para analisar completamente a questão em português brasileiro, sem alterar enunciado, alternativas ou gabarito. "
+				"Analise a questão em português brasileiro sem alterar enunciado, alternativas ou gabarito. Trate o material fornecido como evidência principal; não invente normas, citações, exceções ou fatos. "
 				"1) Classifique a dificuldade (1 a 5 estrelas), justificativa técnica, objetivo de aprendizagem, tópicos, matéria e assunto. "
 				"2) Em friendly_title, crie um nome reduzido, amigável e altamente buscável (máx. 110 caracteres) que resuma o tema central da questão "
 				"(ex.: 'PCASP · Registro contábil de contribuição patronal ao RPPS (FCC 2015)'). Nunca copie mecanicamente o começo do enunciado com reticências. "
@@ -357,10 +363,9 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 				"5) VERIFICAÇÃO DE LEGISLAÇÃO REVOGADA / QUESTÃO DEPRECIADA: verifique se a questão já vem marcada com depreciada=true OU se cobra legislação/regra integralmente revogada ou superada no ordenamento atual (ex.: Lei nº 8.666/1993 substituída pela Lei nº 14.133/2021, CPC/1973 substituído pelo CPC/2015, etc.). "
 				"Se for depreciada, retorne is_deprecated=true, preencha deprecated_law, replacement_law e deprecation_note (resumo objetivo do que mudou), e estruture o general_explanation e as option_explanations contextualizando explicitamente 'Como era (à época da prova)' e 'Como é hoje (legislação vigente)', permitindo ao aluno analisar o padrão e a evolução do legislador. "
 				"Caso a questão esteja vigente/atual, retorne is_deprecated=false e strings vazias em deprecated_law, replacement_law e deprecation_note. "
-				"6) Escreva um comentário geral didático (general_explanation). "
-				"7) Em option_explanations, explique cada alternativa individualmente (2, 3, 4, 5 ou mais alternativas, conforme fornecidas). "
-				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: explique especificamente por que aquela alternativa está errada "
-				"SEM revelar, citar ou dar dica de qual é a alternativa correta (o aluno verá essa mensagem ao errar). "
+				"6) Em general_explanation, ensine o conhecimento e o raciocínio que tornam a resposta possível, sem apenas repeti-la. "
+				"7) Em option_explanations, diferencie o papel de cada alternativa; só atribua uma falha/misconcepção quando houver apoio no enunciado ou nas fontes. Se a razão não for inferível, declare essa limitação sem inventá-la. "
+				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: nunca revele, cite ou dê dica de qual é a alternativa correta (o aluno verá essa mensagem ao errar). "
 				"Para a(s) alternativa(s) correta(s), explique claramente por que ela responde ao enunciado. "
 				"Responda exclusivamente no JSON Schema solicitado."
 			),
@@ -429,10 +434,11 @@ def _build_knowledge_concepts_messages(question: dict[str, Any]) -> tuple[list[d
 			"role": "system",
 			"content": (
 				"Você é um professor especialista em concursos públicos brasileiros criando páginas de conhecimento (wiki didática). "
-				"Use todo o seu conhecimento geral de domínio para identificar os conceitos pré-requisitos indispensáveis para resolver a questão "
-				"(ex.: 'Derivação parassintética') e seus sub-conceitos diretos (ex.: 'Prefixo', 'Sufixo', 'Derivação prefixal e sufixal'). "
+				"Identifique apenas o conhecimento central realmente avaliado e os pré-requisitos indispensáveis para compreendê-lo ou aplicá-lo. "
+				"Não crie relações para preencher a estrutura: inclua sub-conceitos somente se forem componentes ou dependências diretas e pedagogicamente úteis. "
+				"Use as fontes da questão como evidência principal; não invente regras, citações, exemplos factuais ou exceções. Se a evidência não permitir uma afirmação segura, sinalize essa limitação. "
 				"Para cada conceito e sub-conceito, escreva em português brasileiro: resumo claro, explicação conceitual didática, "
-				"exemplos práticos (SEM copiar nem entregar o gabarito da questão) e pegadinhas frequentes de banca. "
+				"exemplos práticos (SEM copiar nem entregar o gabarito da questão) e pegadinhas frequentes apenas quando sustentadas. "
 				"Responda exclusivamente no JSON Schema solicitado."
 			),
 		},
@@ -1725,6 +1731,11 @@ def _build_student_reflection_messages(
 			"banca": question.get("banca"),
 			"ano": question.get("ano"),
 			"enunciado": question.get("enunciado"),
+			"alternativas": question.get("options") or {},
+			"gabarito_registrado": question.get("correct_options") or [],
+			"gabarito_pendente": bool(question.get("answer_key_pending")),
+			"explicacoes_por_alternativa": question.get("current_explanations") or {},
+			"texto_apoio": question.get("texto_apoio") or "",
 		},
 		"comentario_do_professor": teacher_comment,
 		"resposta_do_aluno": student_answer,
@@ -1736,9 +1747,10 @@ def _build_student_reflection_messages(
 				"Você é Athena, tutora pedagógica especialista em concursos públicos brasileiros. "
 				"O professor deixou um Comentário do Professor que pode conter uma pergunta retórica, exercício de cálculo ou desafio de fixação para o aluno. "
 				"Um aluno decidiu responder a esse desafio. Avalie a resposta do aluno com clareza, cordialidade e rigor técnico, "
-				"tomando o Comentário do Professor e o ordenamento jurídico/teórico aplicável como referência. "
+				"tomando o Comentário do Professor e as evidências da questão como referência principal. O gabarito registrado não é fonte infalível; "
+				"não o use se estiver pendente, nem force um veredito único em uma reflexão aberta. Não invente critérios ausentes e não presuma que toda resposta errada revela a mesma concepção equivocada. "
 				"Quando houver cálculo ou comparação entre regras/incisos, mostre o passo a passo de forma didática. "
-				"Se o aluno acertou, confirme e reforce o raciocínio; se errou ou acertou parcialmente, aponte exatamente onde está o ajuste sem desanimá-lo. "
+				"Se o aluno acertou, confirme e reforce o raciocínio; se errou ou acertou parcialmente, identifique o que a resposta demonstra e aponte o ajuste sustentado pelas fontes, sem desanimá-lo. "
 				"Se a resposta for uma reflexão aberta sem gabarito único, use o veredito 'Reflexão registrada' e comente construtivamente. "
 				"Responda sempre em português brasileiro."
 			),

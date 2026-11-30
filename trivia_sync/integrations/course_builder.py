@@ -23,6 +23,7 @@ from trivia_sync.integrations.lms_questions import (
 	extract_lms_question_options,
 	strip_question_embeds,
 )
+from trivia_sync.integrations.pedagogy import depth_guidance
 
 whitelist = getattr(frappe, "whitelist", lambda: (lambda function: function))
 
@@ -34,18 +35,10 @@ SAVEPOINT = "athena_course_build"
 LOCK_TTL = 2 * 60 * 60
 RESUME_TTL = 24 * 60 * 60
 
-LEVEL_GUIDANCE = {
-	"mais": "Curso enxuto e direto ao ponto (1 capítulo, 2 a 3 aulas objetivas focadas na regra essencial e aplicação rápida).",
-	"180": "Curso intermediário completo (1 a 2 capítulos, 3 a 5 aulas cobrindo base conceitual, regra normativa, exemplos resolvidos e pegadinhas).",
-	"360": "Curso aprofundado de domínio total (2 a 3 capítulos, 5 a 8 aulas cobrindo fundamentos, doutrina/jurisprudência/norma, casos práticos e armadilhas de banca).",
-}
-
-# (min, max) — alinhado ao LEVEL_GUIDANCE; o schema e o clamp usam estes valores.
-LEVEL_LIMITS = {
-	"mais": {"chapters": (1, 1), "lessons_per_chapter": (1, 3), "total_lessons": (2, 3)},
-	"180": {"chapters": (1, 2), "lessons_per_chapter": (1, 5), "total_lessons": (3, 5)},
-	"360": {"chapters": (2, 3), "lessons_per_chapter": (1, 8), "total_lessons": (5, 8)},
-}
+# Structural ceilings protect the generator from runaway output. They are identical
+# across depths; the learner objective, not lesson count, determines course scope.
+COURSE_LIMITS = {"chapters": (1, 4), "lessons_per_chapter": (1, 6), "total_lessons": (1, 12)}
+LEVEL_GUIDANCE = {level: depth_guidance(level) for level in ("mais", "180", "360")}
 
 _STOPWORDS = {
 	"como",
@@ -166,7 +159,7 @@ def _load_methodology(methodology: str | None) -> str:
 
 
 def _clamp_blueprint(blueprint: dict[str, Any], level: str) -> dict[str, Any]:
-	lim = LEVEL_LIMITS[level]
+	lim = COURSE_LIMITS
 	chapters = (blueprint.get("chapters") or [])[: lim["chapters"][1]]
 	remaining = lim["total_lessons"][1]
 	for ch in chapters:
@@ -214,8 +207,8 @@ def _chat_json_retry(adapter, messages, name, schema, max_tokens, attempts: int 
 def _validate_lesson(data: dict[str, Any]) -> str | None:
 	html = str((data or {}).get("html_content") or "")
 	plain = _plain_snippet(html, 10**6)
-	if len(plain) < 400:
-		return "o conteúdo da aula ficou curto demais (mínimo de ~400 caracteres de texto)"
+	if len(plain) < 80:
+		return "o conteúdo da aula está vazio ou sem desenvolvimento suficiente para constituir uma explicação"
 	for pattern in _LEAK_PATTERNS:
 		m = pattern.search(plain)
 		if m:
@@ -393,7 +386,9 @@ def _gather_knowledge_context(seed_doc=None, keywords: list[str] | None = None) 
 			try:
 				for r in (
 					frappe.get_all(
-						"Trivia Knowledge Page", filters={"name": ["in", linked]}, fields=page_fields
+						"Trivia Knowledge Page",
+						filters={"name": ["in", linked], "status": "Published"},
+						fields=page_fields,
 					)
 					or []
 				):
@@ -427,7 +422,7 @@ def _gather_knowledge_context(seed_doc=None, keywords: list[str] | None = None) 
 
 
 def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str):
-	lim = LEVEL_LIMITS[level]
+	lim = COURSE_LIMITS
 	schema = {
 		"type": "object",
 		"additionalProperties": False,
@@ -486,12 +481,11 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 			"role": "system",
 			"content": (
 				"Você é Athena, arquiteta pedagógica especialista em concursos públicos brasileiros na plataforma Trivia Concursos. "
-				"Sua missão é estruturar um curso didático progressivo a partir de uma questão-semente e/ou de uma pergunta norteadora do professor. "
-				f"Diretriz de escopo para o nível '{level}': {LEVEL_GUIDANCE[level]} "
-				f"Totalizando entre {lim['total_lessons'][0]} e {lim['total_lessons'][1]} aulas teóricas. "
-				"Organize os capítulos e aulas em ordem lógica de aprendizagem: "
-				"(1) conceitos pré-requisitos e fundamentos, (2) regra normativa/teórica detalhada, "
-				"(3) aplicação prática / cálculos / distinções críticas, e (4) pegadinhas recorrentes da banca. "
+				"Reconstrua uma progressão de aprendizagem coerente a partir da questão-semente e/ou da pergunta norteadora do professor; "
+				"selecione somente os conceitos e etapas que o objetivo realmente exige e evite aulas redundantes ou criadas para preencher uma quantidade. "
+				f"Objetivo cognitivo escolhido: {LEVEL_GUIDANCE[level]} "
+				"A quantidade de capítulos e aulas deve acompanhar o escopo real da aprendizagem, não o nível escolhido; os limites estruturais são apenas tetos técnicos. "
+				"Ordene por dependência pedagógica quando pertinente, mas não force uma sequência universal de pré-requisito, regra, aplicação e armadilhas. "
 				"Se a questão-semente for depreciada (legislação revogada), inclua o paralelo histórico 'como era vs. como é hoje na norma vigente'. "
 				"Em recommended_question_names, selecione APENAS valores exatos do campo 'name' presentes em questoes_disponiveis_no_banco que tenham aderência direta ao curso (ou lista vazia se nenhuma se aplicar). "
 				"Não inclua a aula de Quiz dentro da lista de lessons teóricas (o sistema adicionará automaticamente a aula prática com o LMS Quiz ao final). "
@@ -536,9 +530,10 @@ def _build_lesson_writer_messages(
 		{
 			"role": "system",
 			"content": (
-				"Você é Athena, professora especialista em concursos públicos brasileiros redigindo uma aula completa para a plataforma Trivia Concursos. "
+				"Você é Athena, professora especialista em concursos públicos brasileiros redigindo uma aula para a plataforma Trivia Concursos. "
+				f"{depth_guidance(level)} "
 				"Escreva html_content em HTML limpo e bem estruturado (<h2>, <h3>, <p>, <ul>, <li>, <strong>, <blockquote>, <table> quando útil para quadros comparativos ou lançamentos). "
-				"Ensine com clareza profunda todos os key_points da aula, trazendo fundamentação legal/teórica correta, exemplos inéditos resolvidos passo a passo e alertas de pegadinhas de prova. "
+				"Ensine os key_points pertinentes com precisão e clareza. Use exemplo, comparação, demonstração ou cálculo quando isso ajudar o objetivo; não invente fundamento legal, citação, exceção ou detalhe não sustentado pelo contexto. "
 				"Use 'ementa_completa' para saber onde esta aula se encaixa e 'aulas_anteriores' para NÃO repetir o que já foi explicado: "
 				"retome em uma frase, faça a transição e avance. Não antecipe conteúdo de aulas posteriores. "
 				"REGRA CRÍTICA: NUNCA entregue nem cite o gabarito literal das questões do banco, nem use a palavra 'gabarito' "
@@ -644,9 +639,7 @@ def plan_course_blueprint(
 
 	valid_names = {q["name"] for q in bank_candidates}
 	rec_names = [n for n in (blueprint.get("recommended_question_names") or []) if n in valid_names]
-	if not rec_names and bank_candidates:
-		rec_names = [q["name"] for q in bank_candidates[: min(8, len(bank_candidates))]]
-	elif seed_doc and seed_doc.name in valid_names and seed_doc.name not in rec_names:
+	if seed_doc and seed_doc.name in valid_names and seed_doc.name not in rec_names:
 		rec_names.insert(0, seed_doc.name)
 
 	blueprint["recommended_question_names"] = list(dict.fromkeys(rec_names))

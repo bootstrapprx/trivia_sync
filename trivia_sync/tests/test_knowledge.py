@@ -116,6 +116,34 @@ class TestKnowledgePages(unittest.TestCase):
 		self.assertEqual(sorted(second["knowledge_pages_reused"]), ["derivacao-parassintetica", "derivacao-prefixal-e-sufixal"])
 		self.assertEqual(len(question_links), 1)
 
+	def test_separate_core_concepts_are_not_cross_linked_without_a_supported_relation(self):
+		question = types.SimpleNamespace(
+			name="Q-2",
+			trivia_subject_link=None,
+			trivia_materia=None,
+			trivia_topic_link=None,
+			trivia_assunto=None,
+			trivia_knowledge_pages=[],
+			append=lambda field, row: None,
+		)
+		linked_targets = []
+		concepts = [{"title": "Conceito A"}, {"title": "Conceito B"}]
+
+		def fake_upsert(title, **kwargs):
+			return {"name": title.lower().replace(" ", "-"), "created": True}
+
+		def fake_append(doc, fieldname, target_name):
+			linked_targets.append((fieldname, target_name))
+			return True
+
+		with patch.object(self.module, "upsert_knowledge_page", side_effect=fake_upsert), patch.object(
+			self.module, "_append_unique_knowledge_link", side_effect=fake_append
+		):
+			result = self.module.link_knowledge_concepts(question, concepts)
+
+		self.assertEqual(result["knowledge_pages_linked"], ["conceito-a", "conceito-b"])
+		self.assertEqual(linked_targets, [("trivia_knowledge_pages", "conceito-a"), ("trivia_knowledge_pages", "conceito-b")])
+
 	def test_publish_requires_reviewer_or_integrator_role(self):
 		frappe = self.module.frappe
 		doc = types.SimpleNamespace(name="parassintese", slug="parassintese", status="Draft", save=lambda **kwargs: None)

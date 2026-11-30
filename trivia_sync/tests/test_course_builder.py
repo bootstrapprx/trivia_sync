@@ -74,6 +74,41 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			setattr(doc, f"explanation_{i}", "")
 		return doc
 
+	def test_depth_changes_objective_not_course_size_limits(self):
+		limits = self.module.COURSE_LIMITS
+		self.assertEqual(limits["chapters"], (1, 4))
+		self.assertEqual(limits["lessons_per_chapter"], (1, 6))
+		self.assertEqual(limits["total_lessons"], (1, 12))
+		prompts = {
+			level: self.module._build_course_blueprint_messages({}, level)[0][0]["content"]
+			for level in ("mais", "180", "360")
+		}
+		self.assertIn("reconhecimento e compreensão", prompts["mais"].lower())
+		self.assertIn("aplicação e raciocínio", prompts["180"].lower())
+		self.assertIn("fundamentos, limites", prompts["360"].lower())
+		self.assertTrue(all("não o nível escolhido" in prompt.lower() for prompt in prompts.values()))
+
+	def test_lesson_validator_accepts_concise_teaching_and_rejects_answer_leaks(self):
+		concise = {"html_content": "<p>Use esta regra para identificar o conceito e justificar a decisão no caso apresentado.</p>"}
+		self.assertIsNone(self.module._validate_lesson(concise))
+		leaking = {"html_content": "<p>" + "Explicação útil. " * 10 + "O gabarito é a alternativa A.</p>"}
+		self.assertIn("gabarito", self.module._validate_lesson(leaking))
+
+	def test_course_context_filters_linked_knowledge_to_published_pages(self):
+		frappe = self.module.frappe
+		captured = []
+		seed = types.SimpleNamespace(trivia_knowledge_pages=[types.SimpleNamespace(knowledge_page="KP-1")])
+
+		def fake_get_all(doctype, filters=None, **kwargs):
+			captured.append((doctype, filters))
+			return []
+
+		with patch.object(frappe, "get_all", side_effect=fake_get_all, create=True):
+			self.module._gather_knowledge_context(seed_doc=seed)
+
+		self.assertEqual(captured[0][0], "Trivia Knowledge Page")
+		self.assertEqual(captured[0][1]["status"], "Published")
+
 	def test_plan_course_blueprint_respects_teacher_materials_toggle_and_filters_question_ids(self):
 		seed = self._seed_question()
 		frappe = self.module.frappe
