@@ -123,6 +123,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 				"question": "<p>Outra questão pronta.</p>",
 				"trivia_materia": "Direito Previdenciário",
 				"trivia_assunto": "Pensão por morte",
+				"trivia_ai_learning_objective": "Aplicar o cálculo do benefício em caso de servidor ativo.",
 				"trivia_banca": "FCC",
 				"trivia_ano": 2024,
 				"trivia_deprecated": 0,
@@ -130,12 +131,14 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		] if dt == "LMS Question" else []
 
 		seen_prompts = []
+		seen_instructions = []
 
 		class FakeAdapter:
 			model = "athena-test"
 
 			def _chat_json(self, messages, schema_name, schema, max_tokens):
 				seen_prompts.append(messages[-1]["content"])
+				seen_instructions.append(messages[0]["content"])
 				return {
 					"course_title": "Pensão por Morte no RPPS (Lei 10.887/2004)",
 					"short_introduction": "Domine o cálculo da pensão por morte de servidores ativos e inativos.",
@@ -163,6 +166,9 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 
 		self.assertIn("Anotação didática do professor", seen_prompts[0])
 		self.assertNotIn("Anotação didática do professor", seen_prompts[1])
+		self.assertIn("Aplicar o cálculo do benefício em caso de servidor ativo", seen_prompts[0])
+		self.assertIn("objetivos de aprendizagem das questões", seen_instructions[0])
+		self.assertIn("evite itens redundantes", seen_instructions[0])
 		self.assertEqual(
 			res_with["blueprint"]["recommended_question_names"],
 			["QTS-2026-00213", "QTS-2026-00214"],

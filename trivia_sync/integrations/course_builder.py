@@ -260,6 +260,7 @@ def _find_related_bank_questions(
 		"trivia_ano",
 		"trivia_deprecated",
 		"trivia_answer_key_pending",
+		"trivia_ai_learning_objective",
 		"trivia_topic_link",
 		"trivia_subject_link",
 	]
@@ -332,6 +333,7 @@ def _find_related_bank_questions(
 				"assunto": row.get("trivia_assunto") or "",
 				"banca": row.get("trivia_banca") or "",
 				"ano": row.get("trivia_ano") or "",
+				"learning_objective": _plain_snippet(row.get("trivia_ai_learning_objective") or "", 300),
 				"deprecated": bool(int(row.get("trivia_deprecated") or 0)),
 			}
 		)
@@ -348,6 +350,7 @@ def _find_related_bank_questions(
 				"trivia_banca": getattr(seed_doc, "trivia_banca", None),
 				"trivia_ano": getattr(seed_doc, "trivia_ano", None),
 				"trivia_deprecated": getattr(seed_doc, "trivia_deprecated", 0),
+				"trivia_ai_learning_objective": getattr(seed_doc, "trivia_ai_learning_objective", ""),
 			}
 		)
 	for row in ranked:
@@ -487,7 +490,9 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 				"A quantidade de capítulos e aulas deve acompanhar o escopo real da aprendizagem, não o nível escolhido; os limites estruturais são apenas tetos técnicos. "
 				"Ordene por dependência pedagógica quando pertinente, mas não force uma sequência universal de pré-requisito, regra, aplicação e armadilhas. "
 				"Se a questão-semente for depreciada (legislação revogada), inclua o paralelo histórico 'como era vs. como é hoje na norma vigente'. "
-				"Em recommended_question_names, selecione APENAS valores exatos do campo 'name' presentes em questoes_disponiveis_no_banco que tenham aderência direta ao curso (ou lista vazia se nenhuma se aplicar). "
+				"Planeje a prática para avaliar os objetivos ensinados: compare cada objetivo das aulas aos objetivos de aprendizagem das questões disponíveis e selecione questões que cubram competências distintas do curso, não apenas o mesmo assunto. "
+				"Use enunciado e metadados temáticos como evidência complementar quando o objetivo da questão estiver ausente; não presuma alinhamento por título parecido. "
+				"Em recommended_question_names, selecione APENAS valores exatos do campo 'name' presentes em questoes_disponiveis_no_banco com alinhamento claro a um ou mais objetivos (ou lista vazia se nenhuma se aplicar); evite itens redundantes quando houver cobertura complementar. "
 				"Não inclua a aula de Quiz dentro da lista de lessons teóricas (o sistema adicionará automaticamente a aula prática com o LMS Quiz ao final). "
 				"Responda exclusivamente em português brasileiro no JSON Schema solicitado."
 			),
@@ -627,6 +632,7 @@ def plan_course_blueprint(
 				"title": q["title"],
 				"materia": q["materia"],
 				"assunto": q["assunto"],
+				"objetivo_de_aprendizagem": q["learning_objective"],
 			}
 			for q in bank_candidates
 		],
