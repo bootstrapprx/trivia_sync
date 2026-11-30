@@ -86,6 +86,75 @@ class TestAIEnricher(unittest.TestCase):
 		self.assertIn("só atribua um erro conceitual", prompt)
 		self.assertIn("não pode ser determinada com segurança", prompt)
 
+	def test_review_contract_distinguishes_outcomes_and_requires_evidence_reporting(self):
+		messages, schema, _ = self.module._build_review_debate_messages(
+			self.question(), reviewer_feedback="A evidência citada não sustenta a chave atual."
+		)
+		self.assertEqual(
+			schema["properties"]["review_outcome"]["enum"],
+			["accepted", "partially_accepted", "not_accepted", "needs_evidence"],
+		)
+		self.assertEqual(schema["properties"]["recommended_correct_options"]["minItems"], 0)
+		self.assertIn("evidence_summary", schema["required"])
+		self.assertIn("evidence_limitations", schema["required"])
+		prompt = messages[0]["content"]
+		self.assertIn("needs_evidence", prompt)
+		self.assertIn("não invente um gabarito", prompt)
+
+	def test_review_adapter_preserves_partial_and_inconclusive_outcomes(self):
+		base = {
+			"agrees_with_reviewer": False,
+			"ai_reply": "A evidência apoia parte da crítica, mas não permite resolver a questão por completo.",
+			"recommended_correct_options": ["B"],
+			"evidence_summary": "O enunciado descreve a hipótese, mas não apresenta a regra de decisão aplicável.",
+			"evidence_limitations": "Falta a fonte normativa vigente que permitiria validar a interpretação.",
+			"difficulty_stars": 3,
+			"difficulty_label": "Média",
+			"reason": "A resposta depende da relação entre a regra e a hipótese descrita.",
+			"option_explanations": {letter: f"A alternativa {letter} precisa ser confrontada com a regra fornecida." for letter in "ABCD"},
+		}
+		adapter = self.module.OpenAICompatibleAdapter(FakeSettings())
+		for outcome in ("accepted", "partially_accepted", "not_accepted"):
+			with self.subTest(outcome=outcome), patch.object(
+				adapter, "_chat_json", return_value={**base, "review_outcome": outcome}
+			):
+				result = adapter.review_with_feedback(self.question(), "Examinar a alegação")
+				self.assertEqual(result["review_outcome"], outcome)
+				self.assertEqual(result["evidence_summary"], base["evidence_summary"])
+				self.assertEqual(result["evidence_limitations"], base["evidence_limitations"])
+				self.assertEqual(result["agrees_with_reviewer"], outcome == "accepted")
+
+		inconclusive = {
+			**base,
+			"review_outcome": "needs_evidence",
+			"recommended_correct_options": [],
+			"evidence_limitations": "Falta a fonte oficial completa para confirmar a regra e sua vigência.",
+		}
+		with patch.object(adapter, "_chat_json", return_value=inconclusive):
+			result = adapter.review_with_feedback(self.question(), "Examinar a alegação")
+		self.assertEqual(result["review_outcome"], "needs_evidence")
+		self.assertEqual(result["recommended_correct_options"], [])
+		self.assertFalse(result["agrees_with_reviewer"])
+		self.assertTrue(result["evidence_limitations"])
+
+		# Older providers may only return the boolean verdict; keep that contract readable.
+		legacy = {key: value for key, value in base.items() if key != "review_outcome"}
+		with patch.object(adapter, "_chat_json", return_value={**legacy, "agrees_with_reviewer": True}):
+			result = adapter.review_with_feedback(self.question(), "Examinar a alegação")
+		self.assertEqual(result["review_outcome"], "accepted")
+
+	def test_inconclusive_review_cannot_be_applied_without_a_human_selected_answer_key(self):
+		frappe = self.module.frappe
+		frappe.only_for = lambda roles: None
+		frappe.throw = lambda msg, exc=None: (_ for _ in ()).throw(ValueError(msg))
+		frappe.get_doc = lambda dt, name: types.SimpleNamespace(name=name)
+		with self.assertRaisesRegex(ValueError, "at least one correct option"):
+			self.module.apply_question_ai_review(
+				"QTS-UNRESOLVED",
+				correct_options=[],
+				option_explanations={},
+			)
+
 	def test_enrich_rejects_invalid_star_range(self):
 		payload = {"choices": [{"message": {"content": json.dumps({"difficulty_stars": 6, "difficulty_label": "Muito difícil", "reason": "Texto suficientemente longo para passar.", "learning_objective": "Objetivo válido.", "topics": []})}}]}
 		with patch.object(self.module.requests, "post", return_value=FakeResponse(payload)), self.assertRaises(self.module.AIEnrichmentError):
@@ -309,8 +378,11 @@ class TestAIEnricher(unittest.TestCase):
 		fake_adapter = types.SimpleNamespace(
 			review_with_feedback=lambda q, reviewer_feedback, proposed_correct=None, history=None: {
 				"agrees_with_reviewer": True,
+				"review_outcome": "accepted",
 				"ai_reply": "Você tem razão: pelo art. 59, parágrafo único da Lei 8.666/93, a indenização limita-se ao que foi executado.",
 				"recommended_correct_options": ["B"],
+				"evidence_summary": "O comentário do professor cita o art. 59, parágrafo único, como fundamento.",
+				"evidence_limitations": "A vigência precisa ser confirmada para questões sobre legislação atual.",
 				"difficulty_stars": 3,
 				"difficulty_label": "Média",
 				"reason": "Exige conhecimento direto do art. 59, parágrafo único.",
@@ -328,6 +400,7 @@ class TestAIEnricher(unittest.TestCase):
 				proposed_correct="B",
 			)
 		self.assertTrue(review["agrees_with_reviewer"])
+		self.assertEqual(review["review_outcome"], "accepted")
 		self.assertEqual(review["recommended_correct_options"], ["B"])
 		# Reviewing alone must NOT mutate the document
 		self.assertEqual(doc.is_correct_1, 1)

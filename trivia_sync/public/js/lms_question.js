@@ -560,15 +560,22 @@
 						if (!message) return;
 						lastReview = message;
 						history.push({ role: "user", content: feedbackText });
-						history.push({ role: "assistant", content: message.ai_reply || "" });
-						dialog.set_value("feedback", "");
-						const verdictColor = message.agrees_with_reviewer ? "green" : "orange";
-						const verdictLabel = message.agrees_with_reviewer
-							? __("Athena concordou com sua argumentação")
-							: __("Athena manteve posição diferente");
+							history.push({ role: "assistant", content: message.ai_reply || "" });
+							dialog.set_value("feedback", "");
+						const outcome = message.review_outcome || (message.agrees_with_reviewer ? "accepted" : "not_accepted");
+						const outcomeLabels = {
+							accepted: __("Argumento aceito"),
+							partially_accepted: __("Argumento parcialmente aceito"),
+							not_accepted: __("Argumento não aceito"),
+							needs_evidence: __("Evidências insuficientes"),
+						};
+						const verdictColor = outcome === "accepted" ? "green" : "orange";
+						const verdictLabel = outcomeLabels[outcome] || __("Revisão concluída");
+						const recommendedOptions = message.recommended_correct_options || [];
+						const canApply = outcome !== "needs_evidence" && recommendedOptions.length > 0;
 						const expRows = Object.entries(message.option_explanations || {})
 							.map(([letter, text]) => {
-								const isCorr = (message.recommended_correct_options || []).includes(letter);
+								const isCorr = recommendedOptions.includes(letter);
 								return `<li class="mb-1"><strong>${safe(letter)}</strong> ${isCorr ? `<span class="indicator-pill green">${__("Correta")}</span>` : ""}: ${safe(text)}</li>`;
 							})
 							.join("");
@@ -581,12 +588,14 @@
 								<div class="mb-3" style="white-space:pre-wrap;">${safe(message.ai_reply)}</div>
 								<div class="mb-2">
 									<strong>${__("Gabarito recomendado")}:</strong>
-									<span class="indicator-pill blue">${safe((message.recommended_correct_options || []).join(", "))}</span>
+									${canApply ? `<span class="indicator-pill blue">${safe(recommendedOptions.join(", "))}</span>` : `<span class="indicator-pill orange">${__("Não recomendado — requer evidências adicionais")}</span>`}
 									<span class="text-muted small ml-2">${safe(message.difficulty_label || "")} (${message.difficulty_stars || 0}★)</span>
 								</div>
+								<div class="mb-2"><strong>${__("Base de evidências")}:</strong> ${safe(message.evidence_summary || __("Não informada"))}</div>
+								<div class="mb-3"><strong>${__("Limitações / evidências faltantes")}:</strong> ${safe(message.evidence_limitations || __("Não informadas"))}</div>
 								<div class="small"><strong>${__("Explicações sugeridas por alternativa")}:</strong><ul class="mt-1 pl-3">${expRows}</ul></div>
 								<div class="mt-3">
-									<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-action="apply-ai-review">${ICONS.checkCircle}<span>${__("Aplicar revisão da Athena na questão")}</span></button>
+									${canApply ? `<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-action="apply-ai-review">${ICONS.checkCircle}<span>${__("Aplicar revisão da Athena na questão")}</span></button>` : `<div class="text-warning small">${__("A revisão é inconclusiva. Nenhuma alteração foi aplicada; forneça fontes ou dados adicionais e reenvie sua réplica.")}</div>`}
 									<span class="text-muted small ml-2">${__("Ou escreva outra réplica acima para continuar o debate.")}</span>
 								</div>
 							</div>

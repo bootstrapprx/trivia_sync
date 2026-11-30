@@ -479,13 +479,19 @@ def _build_review_debate_messages(
 		"additionalProperties": False,
 		"properties": {
 			"agrees_with_reviewer": {"type": "boolean"},
+			"review_outcome": {
+				"type": "string",
+				"enum": ["accepted", "partially_accepted", "not_accepted", "needs_evidence"],
+			},
 			"ai_reply": {"type": "string", "minLength": 20, "maxLength": 2500},
 			"recommended_correct_options": {
 				"type": "array",
 				"items": {"type": "string", "enum": ordered_letters},
-				"minItems": 1,
+				"minItems": 0,
 				"maxItems": len(ordered_letters),
 			},
+			"evidence_summary": {"type": "string", "minLength": 20, "maxLength": 1000},
+			"evidence_limitations": {"type": "string", "minLength": 10, "maxLength": 1000},
 			"difficulty_stars": {"type": "integer", "minimum": 1, "maximum": 5},
 			"difficulty_label": {"type": "string", "enum": ["Muito fácil", "Fácil", "Média", "Difícil", "Muito difícil"]},
 			"reason": {"type": "string", "minLength": 20, "maxLength": 800},
@@ -498,8 +504,11 @@ def _build_review_debate_messages(
 		},
 		"required": [
 			"agrees_with_reviewer",
+			"review_outcome",
 			"ai_reply",
 			"recommended_correct_options",
+			"evidence_summary",
+			"evidence_limitations",
 			"difficulty_stars",
 			"difficulty_label",
 			"reason",
@@ -512,14 +521,15 @@ def _build_review_debate_messages(
 			"role": "system",
 			"content": (
 				"Você é um professor especialista em concursos públicos brasileiros em diálogo técnico (réplica e tréplica) com um revisor humano. "
-				"Avalie a questão e a argumentação do revisor com total rigor técnico, jurídico e imparcialidade. "
+				"Avalie a questão e a argumentação do revisor com rigor técnico, jurídico, imparcialidade e atenção explícita às evidências disponíveis. "
 				"REGRAS OBRIGATÓRIAS: "
-				"1) NUNCA defenda cegamente o gabarito cadastrado nem explicações anteriores — especialmente se `gabarito_pendente` for true (nesse caso o gabarito atual é apenas um marcador provisório sem valor). "
-				"2) Se o revisor tiver razão, marque `agrees_with_reviewer: true`, admita claramente o erro em `ai_reply` e corrija `recommended_correct_options` e todas as `option_explanations`. "
-				"3) Se você discordar do revisor com base sólida (lei, doutrina, norma gramatical ou cálculo), marque `agrees_with_reviewer: false` e fundamente sua tréplica em `ai_reply` de forma clara e respeitosa. "
-				"4) Em `option_explanations`, explique cada alternativa coerente com `recommended_correct_options`. "
-				"Para alternativas incorretas, explique o erro específico SEM revelar, citar ou apontar qual é a alternativa correta (nunca cite outra letra). "
-				"Responda exclusivamente no JSON Schema solicitado."
+				"1) Separe as alegações verificáveis do revisor e avalie cada uma contra o enunciado, o texto de apoio, o comentário do professor e as demais fontes efetivamente fornecidas. O gabarito cadastrado não é evidência infalível; se `gabarito_pendente` for true, ele é apenas um marcador provisório. "
+				"2) Escolha `review_outcome` com nuance: `accepted` quando a crítica central estiver sustentada; `partially_accepted` quando parte relevante procede, mas outra permanece incorreta ou não resolvida; `not_accepted` somente quando as evidências disponíveis contradisserem claramente a crítica; `needs_evidence` quando não for possível decidir com segurança. "
+				"3) Em `evidence_summary`, identifique concretamente o que sustenta a decisão (trecho, regra fornecida, cálculo ou inferência). Em `evidence_limitations`, diga o que falta ou não pode ser verificado; nunca apresente uma norma, citação, vigência ou fonte externa como conferida se ela não foi fornecida. "
+				"4) Use `agrees_with_reviewer: true` somente para `accepted`; para os demais resultados, use false. Explique resultados parciais e inconclusivos em `ai_reply`, sem forçar uma conclusão binária. "
+				"5) Para `needs_evidence`, retorne `recommended_correct_options: []` e não invente um gabarito. Nos demais resultados, proponha somente alternativas que as evidências sustentem e alinhe todas as `option_explanations` a elas. "
+				"6) Em `option_explanations`, explique cada alternativa sem extrapolar as evidências; em `needs_evidence`, descreva o que é possível sem classificar as alternativas como certas ou erradas. Para alternativas incorretas, nunca revele, cite ou aponte qual outra alternativa é correta (nunca cite outra letra). "
+				"A revisão é consultiva: não altere a questão nem trate sua própria resposta como verificação independente. Responda exclusivamente no JSON Schema solicitado."
 			),
 		},
 		{
@@ -652,20 +662,34 @@ class _BaseAIAdapter:
 		if stars not in range(1, 6):
 			stars = 3
 		raw_exp = result.get("option_explanations") or {}
+		if not isinstance(raw_exp, dict):
+			raise AIEnrichmentError("The AI provider returned invalid option_explanations during review.")
 		explanations = {letter: str(raw_exp.get(letter) or "").strip() for letter in ordered_letters}
 		if any(not text for text in explanations.values()):
 			raise AIEnrichmentError("The AI provider returned empty explanations during review.")
+		review_outcome = result.get("review_outcome")
+		if review_outcome not in {"accepted", "partially_accepted", "not_accepted", "needs_evidence"}:
+			review_outcome = "accepted" if result.get("agrees_with_reviewer") else "not_accepted"
 		rec_correct = [
 			str(l).strip().upper()
 			for l in (result.get("recommended_correct_options") or [])
 			if str(l).strip().upper() in ordered_letters
 		]
-		if not rec_correct:
+		if review_outcome == "needs_evidence":
+			rec_correct = []
+		elif not rec_correct:
 			raise AIEnrichmentError("The AI provider did not return a valid recommended answer key.")
+		evidence_summary = str(result.get("evidence_summary") or "").strip()
+		evidence_limitations = str(result.get("evidence_limitations") or "").strip()
+		if review_outcome == "needs_evidence":
+			evidence_limitations = evidence_limitations or "As fontes fornecidas não permitem determinar um gabarito com segurança."
 		return {
-			"agrees_with_reviewer": bool(result.get("agrees_with_reviewer")),
+			"agrees_with_reviewer": review_outcome == "accepted",
+			"review_outcome": review_outcome,
 			"ai_reply": str(result.get("ai_reply") or "").strip(),
 			"recommended_correct_options": list(dict.fromkeys(rec_correct)),
+			"evidence_summary": evidence_summary,
+			"evidence_limitations": evidence_limitations,
 			"difficulty_stars": stars,
 			"difficulty_label": DIFFICULTY_LABELS[stars],
 			"reason": str(result.get("reason") or "").strip(),
