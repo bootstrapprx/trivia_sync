@@ -315,6 +315,7 @@ class TestAIEnricher(unittest.TestCase):
 			def save(self, **kwargs): pass
 
 		docs = {"QTS-1": FakeLMSDoc("QTS-1"), "QTS-2": FakeLMSDoc("QTS-2")}
+		docs["QTS-2"].explanation_1 = "Explicação editorial já registrada."
 		frappe = self.module.frappe
 		frappe.get_single = lambda name: FakeSettings()
 		frappe.new_doc = lambda name: FakeRun()
@@ -354,6 +355,18 @@ class TestAIEnricher(unittest.TestCase):
 		self.assertEqual(docs["QTS-1"].trivia_status, "Ready")
 		self.assertEqual(docs["QTS-1"].explanation_4, "Sinônimo.")
 		self.assertEqual(docs["QTS-1"].trivia_ai_difficulty_stars, 0.4)
+		self.assertEqual(docs["QTS-2"].explanation_1, "Explicação editorial já registrada.")
+		self.assertEqual(docs["QTS-2"].explanation_4, "Sinônimo.")
+
+		with patch.object(self.module, "get_ai_adapter", return_value=fake_adapter), patch.object(
+			frappe, "get_all", return_value=[]
+		) as select:
+			for mode in ("full", "explanations"):
+				self.module.enrich_questions_batch(mode=mode, limit=1)
+				self.assertEqual(select.call_args.kwargs["filters"]["trivia_answer_key_pending"], 0)
+
+			self.module.enrich_questions_batch(mode="full", filters={"trivia_answer_key_pending": 1})
+			self.assertEqual(select.call_args.kwargs["filters"]["trivia_answer_key_pending"], 1)
 
 	def test_pending_answer_key_blocks_option_explanations_and_keeps_question_in_preparation(self):
 		class FakePendingDoc:

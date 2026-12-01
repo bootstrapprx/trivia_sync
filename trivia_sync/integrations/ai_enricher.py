@@ -1261,12 +1261,12 @@ def _apply_deprecation_fields(doc, data):
 		doc.trivia_deprecation_note = str(data["deprecation_note"]).strip()[:500]
 
 
-def _apply_full_enrichment(doc, data):
+def _apply_full_enrichment(doc, data, *, overwrite_explanations=True):
 	_apply_difficulty_fields(doc, data)
 	_apply_deprecation_fields(doc, data)
 	_apply_presentation_fields(doc, data)
 	if data["option_explanations"]:
-		apply_explanations_to_lms_question(doc, data["option_explanations"])
+		apply_explanations_to_lms_question(doc, data["option_explanations"], overwrite=overwrite_explanations)
 	comment = str(data.get("general_explanation") or "").strip()
 	limitation = str(data.get("evidence_limitations") or "").strip()
 	if limitation and limitation not in comment:
@@ -1609,6 +1609,8 @@ def enrich_questions_batch(
 		targets = list(dict.fromkeys(str(name) for name in question_names if name))[:batch_limit]
 	else:
 		query_filters = {"type": "Choices", **(filters or {})}
+		if mode in ("full", "explanations"):
+			query_filters.setdefault("trivia_answer_key_pending", 0)
 		if not force and mode == "difficulty":
 			query_filters.setdefault("trivia_ai_enriched_at", ["is", "not set"])
 		elif not force and mode in ("full", "explanations"):
@@ -1687,7 +1689,7 @@ def enrich_questions_batch(
 					else:
 						draft = adapter.draft_option_explanations(payload)
 						if draft["explanations"]:
-							apply_explanations_to_lms_question(doc, draft["explanations"])
+							apply_explanations_to_lms_question(doc, draft["explanations"], overwrite=force)
 							doc.save(ignore_permissions=True)
 							result["enriched"] += 1
 						else:
@@ -1735,7 +1737,7 @@ def enrich_questions_batch(
 							except Exception:
 								payload["syllabus_candidates"] = []
 							data = adapter.enrich_full(payload)
-							_apply_full_enrichment(doc, data)
+							_apply_full_enrichment(doc, data, overwrite_explanations=force)
 						if include_knowledge:
 							try:
 								from trivia_sync.integrations.knowledge import link_knowledge_concepts

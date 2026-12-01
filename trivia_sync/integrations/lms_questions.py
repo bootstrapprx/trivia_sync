@@ -279,7 +279,7 @@ def extract_lms_question_options(doc) -> tuple[dict[str, str], list[str], dict[s
 	return options, correct, explanations
 
 
-def apply_explanations_to_lms_question(doc, explanations_by_letter: dict[str, str]) -> int:
+def apply_explanations_to_lms_question(doc, explanations_by_letter: dict[str, str], *, overwrite: bool = True) -> int:
 	filled = 0
 	total = 0
 	for idx, letter in enumerate(OPTION_LETTERS, start=1):
@@ -287,12 +287,9 @@ def apply_explanations_to_lms_question(doc, explanations_by_letter: dict[str, st
 		if not opt_val:
 			continue
 		total += 1
-		text = str(
-			explanations_by_letter.get(letter)
-			or explanations_by_letter.get(letter.lower())
-			or strip_teacher_comment_embed(getattr(doc, f"explanation_{idx}", None) or "")
-			or ""
-		).strip()
+		current = strip_teacher_comment_embed(getattr(doc, f"explanation_{idx}", None) or "").strip()
+		draft = str(explanations_by_letter.get(letter) or explanations_by_letter.get(letter.lower()) or "").strip()
+		text = (draft or current) if overwrite else (current or draft)
 		doc.set(f"explanation_{idx}", text)
 		if text:
 			filled += 1
