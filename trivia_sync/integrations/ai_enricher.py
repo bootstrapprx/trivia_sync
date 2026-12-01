@@ -69,6 +69,14 @@ class AIEnrichmentError(RuntimeError):
 	pass
 
 
+def _is_provider_rate_limit(error: BaseException | None) -> bool:
+	while error is not None:
+		if getattr(error, "status_code", None) == 429 or getattr(getattr(error, "response", None), "status_code", None) == 429:
+			return True
+		error = error.__cause__
+	return False
+
+
 SCHEMA = {
 	"type": "object",
 	"additionalProperties": False,
@@ -880,7 +888,9 @@ class FlowAdapter(_BaseAIAdapter):
 		schema_format = {"type": "json_schema", "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
 		try:
 			response = self._completion(messages, max_tokens=max_tokens, response_format=schema_format)
-		except Exception:
+		except Exception as exc:
+			if _is_provider_rate_limit(exc):
+				raise
 			fallback_messages = [
 				*messages,
 				{
@@ -1658,9 +1668,12 @@ def enrich_questions_batch(
 	else:
 		run.insert(ignore_permissions=True)
 	run_id = getattr(run, "name", None)
+	if run_id and ckpt:
+		save_run_checkpoint(run_id, ckpt, summary=run.current_operation)
 	frappe.db.commit()
 
 	result = {"processed": 0, "enriched": 0, "skipped": 0, "errors": 0, "run": run_id}
+	provider_rate_limited = False
 	try:
 		for name in targets:
 			if name in completed_names:
@@ -1746,14 +1759,17 @@ def enrich_questions_batch(
 									{**payload, **{key: data.get(key) for key in ("learning_objective", "topics", "evidence_limitations")}}
 								)
 								link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
-							except Exception:
+							except Exception as exc:
+								if _is_provider_rate_limit(exc):
+									raise
 								frappe.log_error(frappe.get_traceback(), "Trivia Sync · Athena knowledge extraction")
 						_refresh_question_html(doc)
 						doc.save(ignore_permissions=True)
 						result["enriched"] += 1
 				completed_names.add(name)
-			except Exception:
+			except Exception as exc:
 				result["errors"] += 1
+				provider_rate_limited = _is_provider_rate_limit(exc)
 				frappe.log_error(frappe.get_traceback(), f"Trivia Sync · AI batch ({mode}) · {name}")
 			result["processed"] += 1
 			run.records_created = result["enriched"]
@@ -1769,16 +1785,18 @@ def enrich_questions_batch(
 					summary=f"{len(completed_names)}/{len(targets)} questão(ões) concluída(s)",
 				)
 			frappe.db.commit()
+			if provider_rate_limited:
+				break
 		if result["errors"]:
 			run.status = "Partial"
 			if hasattr(run, "resumable"):
 				run.resumable = 1
 		else:
 			run.status = "Completed"
-			if run_id:
-				clear_run_checkpoint_on_complete(run_id, summary=f"Lote concluído ({result['enriched']} analisadas)")
-		run.current_operation = f"Concluído: {result['enriched']} analisada(s), {result['skipped']} ignorada(s), {result['errors']} erro(s)"[:140]
-		return result
+		if provider_rate_limited:
+			run.current_operation = f"Lote pausado (HTTP 429 do provedor). {len(completed_names)}/{len(targets)} concluídas. Retome após a liberação da cota."
+		else:
+			run.current_operation = f"Concluído: {result['enriched']} analisada(s), {result['skipped']} ignorada(s), {result['errors']} erro(s)"[:140]
 	except Exception as exc:
 		tb = frappe.get_traceback()
 		frappe.log_error(tb, f"Trivia Sync · AI batch ({mode})")
@@ -1793,13 +1811,23 @@ def enrich_questions_batch(
 		else:
 			run.status = "Failed"
 			run.error_log = tb
+			run.finished_at = frappe.utils.now_datetime()
+			run.save(ignore_permissions=True)
+			frappe.db.commit()
 		raise
-	finally:
-		run.finished_at = frappe.utils.now_datetime()
-		if getattr(run, "flags", None) is not None:
-			run.flags.ignore_validate = True
-		run.save(ignore_permissions=True)
-		frappe.db.commit()
+
+	run.finished_at = frappe.utils.now_datetime()
+	run.save(ignore_permissions=True)
+	if run_id and run.status == "Completed":
+		clear_run_checkpoint_on_complete(run_id, summary=f"Lote concluído ({result['enriched']} analisadas)")
+	elif run_id:
+		save_run_checkpoint(
+			run_id,
+			{"completed_names": sorted(completed_names)},
+			summary=f"{len(completed_names)}/{len(targets)} questão(ões) concluída(s)",
+		)
+	frappe.db.commit()
+	return result
 
 
 def _build_student_reflection_messages(

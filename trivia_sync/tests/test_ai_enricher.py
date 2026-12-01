@@ -281,6 +281,50 @@ class TestAIEnricher(unittest.TestCase):
 		self.assertEqual(self.module.rating_to_stars(0.2), 1)
 		self.assertEqual(self.module.rating_to_stars(1.0), 5)
 
+	def test_flow_does_not_retry_quota_errors_without_schema(self):
+		adapter = self.module.FlowAdapter.__new__(self.module.FlowAdapter)
+		error = RuntimeError("Provider quota exceeded")
+		error.status_code = 429
+		with patch.object(adapter, "_completion", side_effect=error) as completion:
+			with self.assertRaises(RuntimeError):
+				adapter._chat_json([], "explanations", {}, 2500)
+
+		self.assertEqual(completion.call_count, 1)
+
+	def test_batch_preserves_progress_and_pauses_on_provider_quota(self):
+		frappe = self.module.frappe
+		error = RuntimeError("Provider quota exceeded")
+		error.status_code = 429
+		wrapped = self.module.AIEnrichmentError("Provider call failed")
+		wrapped.__cause__ = error
+		stored = {"checkpoint": None}
+		run = types.SimpleNamespace(name="RUN-QUOTA", resumable=0, insert=lambda **kwargs: None)
+		run.save = lambda **kwargs: stored.update(checkpoint=None)
+		doc = types.SimpleNamespace(save=lambda **kwargs: None)
+		with (
+			patch.object(frappe, "get_single", return_value=FakeSettings(), create=True),
+			patch.object(frappe, "get_doc", return_value=doc, create=True) as get_doc,
+			patch.object(frappe, "new_doc", return_value=run, create=True),
+			patch.object(frappe, "utils", types.SimpleNamespace(now_datetime=lambda: "now"), create=True),
+			patch.object(frappe, "log_error", create=True),
+			patch.object(frappe, "get_traceback", return_value="", create=True),
+			patch.object(self.module, "get_ai_adapter") as get_adapter,
+			patch.object(self.module, "_question_payload", return_value={"options": {"A": "Sim"}}),
+			patch.object(self.module, "_apply_difficulty_fields"),
+			patch.object(self.module, "_apply_presentation_fields"),
+			patch.object(self.module, "_safe_apply_ai_topics"),
+			patch.object(self.module, "save_run_checkpoint", side_effect=lambda name, value, **kwargs: stored.update(checkpoint=value)),
+		):
+			get_adapter.return_value.enrich.side_effect = [{}, wrapped, {}]
+			result = self.module.enrich_questions_batch(["QTS-1", "QTS-2", "QTS-3"], mode="difficulty")
+
+		self.assertEqual(result["processed"], 2)
+		self.assertEqual(get_doc.call_count, 2)
+		self.assertEqual(stored["checkpoint"], {"completed_names": ["QTS-1"]})
+		self.assertEqual(run.status, "Partial")
+		self.assertEqual(run.resumable, 1)
+		self.assertIn("429", run.current_operation)
+
 	def test_batch_enrichment_populates_lms_question_explanations_and_marks_ready(self):
 		class FakeLMSDoc:
 			def __init__(self, name):
