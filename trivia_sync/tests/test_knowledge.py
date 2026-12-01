@@ -88,7 +88,10 @@ class TestKnowledgePages(unittest.TestCase):
 						"explanation": "Retirando-se um dos afixos, a palavra resultante continua existindo.",
 						"examples": "Infelizmente (infeliz / felizmente).",
 						"exam_traps": "Bancas misturam ambos na mesma alternativa.",
-					}
+						"relationship": "supporting",
+						"connection": "Contrastar a possibilidade de retirar um afixo distingue os processos.",
+					},
+					{"title": "Substantivos", "relationship": "supporting", "connection": ""},
 				],
 			}
 		]
@@ -107,7 +110,7 @@ class TestKnowledgePages(unittest.TestCase):
 		self.assertEqual(first["knowledge_pages_linked"], ["derivacao-parassintetica"])
 		self.assertEqual(sorted(first["knowledge_pages_created"]), ["derivacao-parassintetica", "derivacao-prefixal-e-sufixal"])
 		self.assertEqual(store["derivacao-parassintetica"].status, "Draft")
-		self.assertEqual(store["derivacao-prefixal-e-sufixal"].parent_concept, "derivacao-parassintetica")
+		self.assertIsNone(store["derivacao-prefixal-e-sufixal"].parent_concept)
 		self.assertEqual(
 			[r.knowledge_page for r in store["derivacao-parassintetica"].related_concepts],
 			["derivacao-prefixal-e-sufixal"],

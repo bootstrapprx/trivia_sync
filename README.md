@@ -26,6 +26,8 @@ License/attribution records and redistribution decisions are separate from edito
 
 Only valid questions that are editorially approved, cleared for redistribution, and have a recorded license can become `LMS Question` records. Projections are repeatable and versioned by content hash. An LMS question already used in a quiz is not changed when its source changes; a new version is created instead. Patches `v0_2` and `v0_3` additively backfill classifications and legacy LMS links. Review unresolved and ambiguous counts after migration.
 
+See the [Athena pedagogical methodology](docs/athena-pedagogical-methodology.md) for question analysis, learning depths, knowledge extraction, and course generation.
+
 ## Contest positions, mock tests, and attempts
 
 `Trivia Contest Position` links a contest, catalog position, existing LMS course, and syllabus. Imports do not create courses or lessons. Position coverage separates the full bank from eligible questions by topic, review, license, and source.

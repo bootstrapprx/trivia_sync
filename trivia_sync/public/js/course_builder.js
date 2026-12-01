@@ -196,6 +196,7 @@
 							<button type="button" class="btn btn-xs btn-default text-danger" data-action="remove-lesson" data-chapter="${cIdx}" data-lesson="${lIdx}" title="${esc(__("Remover aula"))}">✕</button>
 						</div>
 						<input type="text" class="form-control form-control-sm text-muted" data-edit="lesson-objective" data-chapter="${cIdx}" data-lesson="${lIdx}" value="${esc(les.objective || "")}" placeholder="${esc(__("Objetivo da aula"))}">
+						<input type="text" class="form-control form-control-sm mt-1" data-edit="lesson-retrieval" data-chapter="${cIdx}" data-lesson="${lIdx}" value="${esc(les.retrieval || "")}" placeholder="${esc(__("Prática planejada (opcional)"))}" aria-label="${esc(__("Prática planejada"))}">
 					</div>
 				`).join("");
 
@@ -223,6 +224,7 @@
 							<div>
 								<strong>${esc(q.qcode)}</strong> · ${esc(q.title)}
 								<div class="text-muted">${esc([q.banca, q.materia, q.assunto, q.ano].filter(Boolean).join(" · "))}</div>
+								${q.learning_objective ? `<div class="text-muted">${esc(q.learning_objective)}</div>` : ""}
 							</div>
 						</label>
 					`;
@@ -233,7 +235,7 @@
 
 			dialog.fields_dict.blueprint_html.$wrapper.html(`
 				<div class="p-3 rounded border" style="background: var(--control-bg);">
-					${currentPlan.cachedLessonsCount ? `<div class="alert alert-success py-2 small mb-3"><strong>${__("Progresso preservado:")}</strong> ${__("{0} aula(s) já redigida(s) no checkpoint serão reaproveitadas automaticamente.", [currentPlan.cachedLessonsCount])}</div>` : ""}
+					${currentPlan.cachedLessonsCount ? `<div class="alert alert-info py-2 small mb-3">${__("Aulas salvas podem ser reaproveitadas se o plano e as fontes continuarem compatíveis.")}</div>` : ""}
 					<div class="d-flex flex-wrap justify-content-between align-items-center mb-3" style="gap: 8px;">
 						<span class="indicator-pill blue">${__("Ementa gerada pela Athena")} (${esc(currentPlan.model)})</span>
 						<span class="text-muted small">${__("{0} capítulo(s) · {1} aula(s) teórica(s)", [(bp.chapters || []).length, totalLessons])}</span>
@@ -251,6 +253,11 @@
 						</div>
 					</div>` : `<div class="alert alert-info py-2 small mb-3">${__("Os capítulos abaixo serão adicionados ao curso existente:")} <strong>${esc(targetCourse)}</strong></div>`}
 
+					<div class="mb-3">
+						<label class="small font-weight-bold" for="athena-learning-outcome">${__("Resultado de aprendizagem")}</label>
+						<input id="athena-learning-outcome" type="text" class="form-control form-control-sm" data-edit="learning-outcome" value="${esc(bp.learning_outcome || "")}">
+						${bp.source_limitations ? `<p class="small text-muted mt-2 mb-0">${esc(bp.source_limitations)}</p>` : ""}
+					</div>
 					<div class="mb-2 d-flex justify-content-between align-items-center">
 						<strong class="small text-uppercase text-muted">${__("Capítulos & Aulas")}</strong>
 						<button type="button" class="btn btn-xs btn-default" data-action="add-chapter">${__("+ Adicionar capítulo")}</button>
@@ -293,6 +300,7 @@
 			const bp = currentPlan.blueprint;
 			if (kind === "course-title") bp.course_title = el.value;
 			else if (kind === "short-intro") bp.short_introduction = el.value;
+			else if (kind === "learning-outcome") bp.learning_outcome = el.value;
 			else if (kind === "quiz-title") bp.quiz_title = el.value;
 			else if (kind === "chapter-title") {
 				const cIdx = Number(el.getAttribute("data-chapter"));
@@ -301,10 +309,11 @@
 				const cIdx = Number(el.getAttribute("data-chapter"));
 				const lIdx = Number(el.getAttribute("data-lesson"));
 				if (bp.chapters[cIdx]?.lessons?.[lIdx]) bp.chapters[cIdx].lessons[lIdx].title = el.value;
-			} else if (kind === "lesson-objective") {
+			} else if (kind === "lesson-objective" || kind === "lesson-retrieval") {
 				const cIdx = Number(el.getAttribute("data-chapter"));
 				const lIdx = Number(el.getAttribute("data-lesson"));
-				if (bp.chapters[cIdx]?.lessons?.[lIdx]) bp.chapters[cIdx].lessons[lIdx].objective = el.value;
+				const lesson = bp.chapters[cIdx]?.lessons?.[lIdx];
+				if (lesson) lesson[kind === "lesson-objective" ? "objective" : "retrieval"] = el.value;
 			}
 		});
 

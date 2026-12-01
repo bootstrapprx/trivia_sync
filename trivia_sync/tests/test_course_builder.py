@@ -1,4 +1,5 @@
 import importlib
+import json
 import sys
 import types
 import unittest
@@ -59,6 +60,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			trivia_subject_link="SUB-PREV",
 			trivia_topic_link="TOP-PENSAO",
 			trivia_answer_key_pending=0,
+			trivia_status="Ready",
 			trivia_deprecated=0,
 			trivia_deprecated_law="",
 			trivia_replacement_law="",
@@ -89,10 +91,12 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		self.assertTrue(all("não o nível escolhido" in prompt.lower() for prompt in prompts.values()))
 
 	def test_lesson_validator_accepts_concise_teaching_and_rejects_answer_leaks(self):
-		concise = {"html_content": "<p>Use esta regra para identificar o conceito e justificar a decisão no caso apresentado.</p>"}
+		concise = {"html_content": "<p>Divida o total pelo número de parcelas iguais.</p>", "summary": "Divisão em partes iguais."}
 		self.assertIsNone(self.module._validate_lesson(concise))
-		leaking = {"html_content": "<p>" + "Explicação útil. " * 10 + "O gabarito é a alternativa A.</p>"}
+		leaking = {"html_content": "<p>O gabarito é a alternativa A.</p>", "summary": "Explicação."}
 		self.assertIn("gabarito", self.module._validate_lesson(leaking))
+		leaking["html_content"] = "<p>A alternativa H é a correta.</p>"
+		self.assertIn("alternativa H", self.module._validate_lesson(leaking))
 
 	def test_course_context_filters_linked_knowledge_to_published_pages(self):
 		frappe = self.module.frappe
@@ -108,6 +112,51 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 
 		self.assertEqual(captured[0][0], "Trivia Knowledge Page")
 		self.assertEqual(captured[0][1]["status"], "Published")
+
+	def test_course_plan_keeps_answer_discussion_out_of_public_copy(self):
+		plan = {
+			"learning_outcome": "Aplicar percentuais sucessivos.",
+			"course_description": "Aprenda a conferir o gabarito da questão-base.",
+			"chapters": [{"lessons": [{
+				"title": "Base de cálculo", "objective": "Identificar a segunda base.", "key_points": ["A alternativa A é a correta."],
+			}]}],
+		}
+		self.assertIn("gabarito", self.module._validate_generated_blueprint(plan))
+		plan["course_description"] = "Aprenda a identificar a base de cada percentual."
+		self.assertIsNone(self.module._validate_generated_blueprint(plan))
+
+	def test_seed_evidence_survives_from_planner_to_writer(self):
+		seed = self._seed_question()
+		seed.trivia_texto_apoio = "SUP-1"
+		seed.trivia_ai_learning_objective = "Aplicar a regra ao caso concreto."
+		with patch.object(self.module.frappe, "db", types.SimpleNamespace(get_value=lambda *args: "A regra do caso consta neste trecho."), create=True):
+			context = self.module._pedagogical_context(seed, "", False)
+		item = context["questao_referencia"]
+		self.assertEqual(item["texto_apoio"], "A regra do caso consta neste trecho.")
+		self.assertEqual(item["objetivo_de_aprendizagem"], seed.trivia_ai_learning_objective)
+		self.assertEqual(item["alternativas"]["A"], "Integralidade")
+		self.assertNotIn("comentario_do_professor", context)
+
+	def test_plan_retries_duplicate_objectives_and_keeps_empty_quiz_selection(self):
+		seed = self._seed_question()
+		frappe = self.module.frappe
+		duplicate = {"title": "Aula repetida", "objective": "Aplicar a regra.", "key_points": []}
+		base = {
+			"course_title": "Curso de teste", "learning_outcome": "Aplicar a regra.", "source_limitations": "",
+			"recommended_question_names": [],
+		}
+		bad_plan = {**base, "chapters": [{"title": "Capítulo", "lessons": [duplicate, dict(duplicate)]}]}
+		good_plan = {**base, "chapters": [{"title": "Capítulo", "lessons": [{**duplicate, "retrieval": "Resolver um caso novo."}]}]}
+		adapter = types.SimpleNamespace(model="test", _chat_json=lambda *args: next(responses))
+		responses = iter([bad_plan, good_plan])
+		with patch.object(frappe, "db", types.SimpleNamespace(exists=lambda *args: True), create=True), patch.object(
+			frappe, "get_doc", return_value=seed, create=True
+		), patch.object(frappe, "get_single", return_value=FakeSettings(), create=True), patch.object(
+			self.module, "_find_related_bank_questions", return_value=[{"name": seed.name, "qcode": "Q-1", "title": "Item", "enunciado": "Enunciado", "materia": "", "assunto": "", "learning_objective": ""}]
+		), patch.object(self.module, "get_ai_adapter", return_value=adapter):
+			result = self.module.plan_course_blueprint(seed_question=seed.name, use_teacher_materials=False)
+		self.assertEqual(result["blueprint"]["recommended_question_names"], [])
+		self.assertEqual(len(result["blueprint"]["chapters"][0]["lessons"]), 1)
 
 	def test_plan_course_blueprint_respects_teacher_materials_toggle_and_filters_question_ids(self):
 		seed = self._seed_question()
@@ -143,6 +192,8 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 					"course_title": "Pensão por Morte no RPPS (Lei 10.887/2004)",
 					"short_introduction": "Domine o cálculo da pensão por morte de servidores ativos e inativos.",
 					"course_description": "<p>Curso completo sobre o art. 2º da Lei 10.887/2004.</p>",
+					"learning_outcome": "Calcular a pensão conforme o regime do caso.",
+					"source_limitations": "",
 					"chapters": [
 						{
 							"title": "Fundamentos e Regra de Cálculo",
@@ -152,6 +203,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 									"title": "Servidor ativo vs. aposentado",
 									"objective": "Distinguir os incisos I e II do art. 2º",
 									"key_points": ["Teto do RGPS", "Parcela de 70%"],
+									"retrieval": "",
 								}
 							],
 						}
@@ -181,7 +233,10 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		deprecated_q.trivia_deprecated = 1
 		deprecated_q.marks = 3
 
-		questions_db = {seed.name: seed, deprecated_q.name: deprecated_q}
+		pending_q = self._seed_question()
+		pending_q.name = "QTS-PENDING"
+		pending_q.trivia_answer_key_pending = 1
+		questions_db = {doc.name: doc for doc in (seed, deprecated_q, pending_q)}
 		created_docs: dict[str, list] = {}
 		reloaded_doctypes: list[str] = []
 		seq = {"n": 0}
@@ -267,7 +322,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 				}
 			],
 			"quiz_title": "Quiz · Pensão por Morte",
-			"recommended_question_names": [seed.name, deprecated_q.name],
+			"recommended_question_names": [seed.name, deprecated_q.name, pending_q.name],
 		}
 
 		with patch.object(self.module, "get_ai_adapter", return_value=FakeWriterAdapter()):
@@ -420,6 +475,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		self.assertEqual(len(llm_calls), 2)
 		self.assertEqual(run_store["RUN-DURABLE-1"]["status"], "Failed")
 		self.assertEqual(run_store["RUN-DURABLE-1"]["resumable"], 1)
+		original_checkpoint = run_store["RUN-DURABLE-1"]["checkpoint_json"]
 
 		# Simulate `bench clear-cache` wiping Redis completely!
 		cache.data.clear()
@@ -439,6 +495,13 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		self.assertEqual(run_store["RUN-DURABLE-1"]["status"], "Completed")
 		self.assertIsNone(run_store["RUN-DURABLE-1"]["checkpoint_json"])
 		self.assertEqual(run_store["RUN-DURABLE-1"]["resumable"], 0)
+
+		run_store["RUN-DURABLE-1"]["checkpoint_json"] = original_checkpoint
+		params = self.module.load_run_parameters("RUN-DURABLE-1")
+		params["blueprint"]["chapters"][0]["lessons"][0]["objective"] = "Justificar uma decisão em um novo caso."
+		with patch.object(self.module, "get_ai_adapter", return_value=FlakyMaterializeAdapter()):
+			self.module._execute_course_build("RUN-DURABLE-1", params)
+		self.assertEqual(len(llm_calls), 4, "An edited objective invalidates lessons using the old syllabus.")
 
 
 if __name__ == "__main__":

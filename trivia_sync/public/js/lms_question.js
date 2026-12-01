@@ -406,8 +406,9 @@
 		const tools = root.find("[data-tools]");
 		const actions = root.find("[data-actions]");
 		const call = (method, args, message) =>
-			frappe.call({ method, args, freeze: true, freeze_message: __("Processing...") }).then(() => {
-				frappe.show_alert({ message, indicator: "green" });
+			frappe.call({ method, args, freeze: true, freeze_message: __("Processing...") }).then(({ message: result }) => {
+				const limitation = result?.evidence_limitations;
+				frappe.show_alert({ message: limitation ? safe(limitation) : message, indicator: limitation ? "orange" : "green" });
 				frm.reload_doc();
 			});
 
@@ -490,6 +491,8 @@
 						message: __("Dificuldade, tópicos e conhecimento atualizados pela Athena. Explicações por alternativa foram puladas porque o gabarito está pendente."),
 						indicator: "orange",
 					});
+				} else if (message?.evidence_limitations) {
+					frappe.show_alert({ message: safe(message.evidence_limitations), indicator: "orange" });
 				} else {
 					frappe.show_alert({ message: __("Análise completa da Athena concluída."), indicator: "green" });
 				}

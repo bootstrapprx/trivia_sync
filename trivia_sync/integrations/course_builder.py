@@ -8,7 +8,7 @@ from typing import Any
 
 import frappe
 
-from trivia_sync.integrations.ai_enricher import AIEnrichmentError, get_ai_adapter
+from trivia_sync.integrations.ai_enricher import AIEnrichmentError, _question_payload, get_ai_adapter
 from trivia_sync.integrations.background import (
 	UnrecoverableJobError,
 	clear_run_checkpoint_on_complete,
@@ -19,11 +19,13 @@ from trivia_sync.integrations.background import (
 	record_run_outcome_on_failure,
 	save_run_checkpoint,
 )
-from trivia_sync.integrations.lms_questions import (
-	extract_lms_question_options,
-	strip_question_embeds,
+from trivia_sync.integrations.lms_questions import strip_question_embeds
+from trivia_sync.integrations.pedagogy import (
+	EDITORIAL_GUIDANCE,
+	HISTORICAL_GUIDANCE,
+	ITEM_EVIDENCE,
+	depth_guidance,
 )
-from trivia_sync.integrations.pedagogy import depth_guidance
 
 whitelist = getattr(frappe, "whitelist", lambda: (lambda function: function))
 
@@ -85,11 +87,11 @@ _STOPWORDS = {
 _LEAK_PATTERNS = [
 	re.compile(r"\bgabarito\b", re.I),
 	re.compile(
-		r"\b(alternativa|letra|item|op[cç][aã]o)\s*\(?[a-e]\)?\s*(é|e|seria)\s+(a\s+)?(correta|certa|verdadeira)",
+		r"\b(alternativa|letra|item|op[cç][aã]o)\s*\(?[a-j]\)?\s*(é|e|seria)\s+(a\s+)?(correta|certa|verdadeira)",
 		re.I,
 	),
 	re.compile(r"\b(resposta|alternativa)\s+correta\s+(é|e)\b", re.I),
-	re.compile(r"\bcorreta\s*[:\-–]\s*\(?[a-e]\)?\b", re.I),
+	re.compile(r"\bcorreta\s*[:\-–]\s*\(?[a-j]\)?\b", re.I),
 ]
 
 
@@ -136,6 +138,13 @@ def _plain_snippet(raw_html: str, max_len: int = 240) -> str:
 	if len(plain) > max_len:
 		return plain[: max_len - 1].rstrip() + "…"
 	return plain
+
+
+def _find_answer_leak(plain: str) -> str | None:
+	for pattern in _LEAK_PATTERNS:
+		if match := pattern.search(plain):
+			return match.group(0)
+	return None
 
 
 def _extract_keywords(text: str, max_terms: int = 6) -> list[str]:
@@ -205,14 +214,17 @@ def _chat_json_retry(adapter, messages, name, schema, max_tokens, attempts: int 
 
 
 def _validate_lesson(data: dict[str, Any]) -> str | None:
-	html = str((data or {}).get("html_content") or "")
+	html = data.get("html_content")
+	if not isinstance(html, str):
+		return "retorne o conteúdo da aula como HTML"
 	plain = _plain_snippet(html, 10**6)
-	if len(plain) < 80:
-		return "o conteúdo da aula está vazio ou sem desenvolvimento suficiente para constituir uma explicação"
-	for pattern in _LEAK_PATTERNS:
-		m = pattern.search(plain)
-		if m:
-			return f"a aula não pode mencionar gabarito ou alternativa correta (trecho: '{m.group(0)}')"
+	if not plain:
+		return "o conteúdo da aula está vazio"
+	summary = data.get("summary")
+	if not isinstance(summary, str) or not summary.strip():
+		return "a aula precisa de um resumo para orientar as próximas aulas"
+	if leak := _find_answer_leak(plain):
+		return f"a aula não pode mencionar gabarito ou alternativa correta (trecho: '{leak}')"
 	return None
 
 
@@ -338,7 +350,13 @@ def _find_related_bank_questions(
 			}
 		)
 
-	if seed_doc is not None and not int(getattr(seed_doc, "trivia_answer_key_pending", 0) or 0):
+	if (
+		seed_doc is not None
+		and getattr(seed_doc, "trivia_status", None) == "Ready"
+		and getattr(seed_doc, "type", None) == "Choices"
+		and not int(getattr(seed_doc, "trivia_answer_key_pending", 0) or 0)
+		and not int(getattr(seed_doc, "trivia_deprecated", 0) or 0)
+	):
 		_add(
 			{
 				"name": seed_doc.name,
@@ -392,6 +410,7 @@ def _gather_knowledge_context(seed_doc=None, keywords: list[str] | None = None) 
 						"Trivia Knowledge Page",
 						filters={"name": ["in", linked], "status": "Published"},
 						fields=page_fields,
+						order_by="name asc",
 					)
 					or []
 				):
@@ -408,6 +427,7 @@ def _gather_knowledge_context(seed_doc=None, keywords: list[str] | None = None) 
 					filters={"status": "Published"},
 					or_filters=[["title", "like", f"%{kw}%"] for kw in kws],
 					fields=page_fields,
+					order_by="name asc",
 					limit_page_length=6,
 				)
 				or []
@@ -433,6 +453,8 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 			"course_title",
 			"short_introduction",
 			"course_description",
+			"learning_outcome",
+			"source_limitations",
 			"chapters",
 			"quiz_title",
 			"recommended_question_names",
@@ -441,6 +463,8 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 			"course_title": {"type": "string", "minLength": 8, "maxLength": 120},
 			"short_introduction": {"type": "string", "minLength": 15, "maxLength": 280},
 			"course_description": {"type": "string", "minLength": 30, "maxLength": 1500},
+			"learning_outcome": {"type": "string", "maxLength": 300},
+			"source_limitations": {"type": "string", "maxLength": 500},
 			"chapters": {
 				"type": "array",
 				"minItems": lim["chapters"][0],
@@ -459,13 +483,13 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 							"items": {
 								"type": "object",
 								"additionalProperties": False,
-								"required": ["title", "objective", "key_points"],
+								"required": ["title", "objective", "key_points", "retrieval"],
 								"properties": {
 									"title": {"type": "string", "minLength": 5, "maxLength": 120},
-									"objective": {"type": "string", "minLength": 10, "maxLength": 300},
+									"objective": {"type": "string", "maxLength": 300},
+									"retrieval": {"type": "string", "maxLength": 400},
 									"key_points": {
 										"type": "array",
-										"minItems": 2,
 										"maxItems": 6,
 										"items": {"type": "string"},
 									},
@@ -486,13 +510,17 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 				"Você é Athena, arquiteta pedagógica especialista em concursos públicos brasileiros na plataforma Trivia Concursos. "
 				"Reconstrua uma progressão de aprendizagem coerente a partir da questão-semente e/ou da pergunta norteadora do professor; "
 				"selecione somente os conceitos e etapas que o objetivo realmente exige e evite aulas redundantes ou criadas para preencher uma quantidade. "
-				f"Objetivo cognitivo escolhido: {LEVEL_GUIDANCE[level]} "
+				f"Objetivo cognitivo escolhido: {LEVEL_GUIDANCE[level]} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} {EDITORIAL_GUIDANCE} "
 				"A quantidade de capítulos e aulas deve acompanhar o escopo real da aprendizagem, não o nível escolhido; os limites estruturais são apenas tetos técnicos. "
-				"Ordene por dependência pedagógica quando pertinente, mas não force uma sequência universal de pré-requisito, regra, aplicação e armadilhas. "
-				"Se a questão-semente for depreciada (legislação revogada), inclua o paralelo histórico 'como era vs. como é hoje na norma vigente'. "
+				"Em learning_outcome, formule o que o estudante será capaz de fazer ao final. Infira um ponto de partida a partir dos pré-requisitos que a competência exige, "
+				"sem presumir o que este estudante já sabe. Cada objective deve avançar um passo distinto e verificável em direção ao resultado. "
+				"Ordene por dependência quando pertinente e agrupe etapas que funcionem melhor juntas. Em source_limitations, registre a lacuna que muda o que pode ser ensinado, ou texto vazio. "
+				"Em retrieval, planeje uma verificação breve e original com ação e critério de êxito quando ajudar o objetivo. Use texto vazio nas demais aulas. "
+				"Se nenhuma questão de banco se alinhar, inclua ao menos uma verificação independente que permita ao aluno demonstrar o resultado esperado. "
 				"Planeje a prática para avaliar os objetivos ensinados: compare cada objetivo das aulas aos objetivos de aprendizagem das questões disponíveis e selecione questões que cubram competências distintas do curso, não apenas o mesmo assunto. "
 				"Use enunciado e metadados temáticos como evidência complementar quando o objetivo da questão estiver ausente; não presuma alinhamento por título parecido. "
 				"Em recommended_question_names, selecione APENAS valores exatos do campo 'name' presentes em questoes_disponiveis_no_banco com alinhamento claro a um ou mais objetivos (ou lista vazia se nenhuma se aplicar); evite itens redundantes quando houver cobertura complementar. "
+				"Títulos, introdução e descrições são públicos. Apresente as competências sem mencionar o gabarito nem revelar respostas aos itens de origem. "
 				"Não inclua a aula de Quiz dentro da lista de lessons teóricas (o sistema adicionará automaticamente a aula prática com o LMS Quiz ao final). "
 				"Responda exclusivamente em português brasileiro no JSON Schema solicitado."
 			),
@@ -500,6 +528,39 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 		{"role": "user", "content": json.dumps(context_payload, ensure_ascii=False)},
 	]
 	return messages, schema
+
+
+def _validate_generated_blueprint(blueprint: dict[str, Any]) -> str | None:
+	chapters = blueprint.get("chapters")
+	if not isinstance(chapters, list) or not 1 <= len(chapters) <= COURSE_LIMITS["chapters"][1]:
+		return "a ementa precisa ter capítulos dentro do limite técnico"
+	lessons = []
+	for chapter in chapters:
+		items = chapter.get("lessons") if isinstance(chapter, dict) else None
+		if not isinstance(items, list) or not 1 <= len(items) <= COURSE_LIMITS["lessons_per_chapter"][1]:
+			return "cada capítulo precisa ter aulas dentro do limite técnico"
+		lessons.extend(items)
+	if len(lessons) > COURSE_LIMITS["total_lessons"][1]:
+		return "reduza a ementa sem romper a progressão; o limite total é de 12 aulas"
+	outcome = blueprint.get("learning_outcome")
+	if not isinstance(outcome, str) or not outcome.strip():
+		return "informe um resultado de aprendizagem verificável para o curso"
+	objectives = set()
+	for lesson in lessons:
+		text = lesson.get("objective") if isinstance(lesson, dict) else None
+		objective = _normalize(text).strip(" .!?") if isinstance(text, str) else ""
+		if not objective or objective in objectives:
+			return "cada aula precisa de um objetivo pedagógico próprio e distinto"
+		objectives.add(objective)
+	public_copy = [
+		*(blueprint.get(key) for key in ("course_title", "short_introduction", "course_description", "quiz_title")),
+		*(chapter.get(key) for chapter in chapters for key in ("title", "description")),
+		*(lesson.get("title") for lesson in lessons),
+	]
+	for field in public_copy:
+		if field and (leak := _find_answer_leak(_plain_snippet(field, 1500))):
+			return f"títulos e descrições públicas não podem mencionar gabarito ou alternativa correta (trecho: '{leak}')"
+	return None
 
 
 def _build_lesson_writer_messages(
@@ -511,14 +572,16 @@ def _build_lesson_writer_messages(
 	pedagogical_context: dict[str, Any],
 	syllabus: list[dict[str, Any]],
 	previous_lessons: list[dict[str, str]],
+	learning_outcome: str = "",
+	source_limitations: str = "",
 ):
 	schema = {
 		"type": "object",
 		"additionalProperties": False,
 		"required": ["html_content", "summary"],
 		"properties": {
-			"html_content": {"type": "string", "minLength": 80},
-			"summary": {"type": "string", "minLength": 15, "maxLength": 350},
+			"html_content": {"type": "string", "minLength": 1},
+			"summary": {"type": "string", "minLength": 1, "maxLength": 350},
 		},
 	}
 	payload = {
@@ -526,24 +589,28 @@ def _build_lesson_writer_messages(
 		"capitulo": chapter_title,
 		"aula": lesson_spec,
 		"nivel": level,
+		"resultado_de_aprendizagem": learning_outcome,
+		"limites_das_fontes": source_limitations,
 		"metodologia": methodology_text,
 		"contexto_pedagogico": pedagogical_context,
 		"ementa_completa": syllabus,
-		"aulas_anteriores": previous_lessons[-6:],
+		"aulas_anteriores": previous_lessons,
 	}
 	messages = [
 		{
 			"role": "system",
 			"content": (
 				"Você é Athena, professora especialista em concursos públicos brasileiros redigindo uma aula para a plataforma Trivia Concursos. "
-				f"{depth_guidance(level)} "
+				f"{depth_guidance(level)} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} {EDITORIAL_GUIDANCE} "
 				"Escreva html_content em HTML limpo e bem estruturado (<h2>, <h3>, <p>, <ul>, <li>, <strong>, <blockquote>, <table> quando útil para quadros comparativos ou lançamentos). "
-				"Ensine os key_points pertinentes com precisão e clareza. Use exemplo, comparação, demonstração ou cálculo quando isso ajudar o objetivo; não invente fundamento legal, citação, exceção ou detalhe não sustentado pelo contexto. "
+				"Use o objetivo da aula para avançar em direção ao resultado do curso. Ensine os pontos pertinentes com exemplo, comparação, demonstração ou cálculo conforme a necessidade. "
+				"Se o plano e as fontes atuais divergirem, explicite o limite e trabalhe somente com a parte sustentada. "
+				"Quando retrieval estiver preenchido, proponha o desafio planejado e permita que o aluno tente antes de oferecer um critério de autocorreção. Use um caso distinto dos itens do banco. "
+				"Em summary, registre o que foi ensinado concretamente para orientar a continuidade. "
 				"Use 'ementa_completa' para saber onde esta aula se encaixa e 'aulas_anteriores' para NÃO repetir o que já foi explicado: "
 				"retome em uma frase, faça a transição e avance. Não antecipe conteúdo de aulas posteriores. "
 				"REGRA CRÍTICA: NUNCA entregue nem cite o gabarito literal das questões do banco, nem use a palavra 'gabarito' "
 				"(o aluno resolverá essas questões no Quiz final do curso). "
-				"Se houver legislação revogada/substituída no contexto, destaque com clareza 'Como era' vs. 'Como é hoje'. "
 				"Responda exclusivamente em português brasileiro no JSON Schema solicitado."
 			),
 		},
@@ -586,50 +653,22 @@ def plan_course_blueprint(
 
 	methodology_text = _load_methodology(methodology)
 
-	seed_payload: dict[str, Any] = {}
-	if seed_doc is not None:
-		options, correct, _ = extract_lms_question_options(seed_doc)
-		seed_payload = {
-			"name": seed_doc.name,
-			"qcode": getattr(seed_doc, "trivia_qcode", None) or seed_doc.name,
-			"title": getattr(seed_doc, "trivia_title", None) or "",
-			"enunciado": strip_question_embeds(getattr(seed_doc, "question", "") or ""),
-			"alternativas": options,
-			"gabarito": [] if getattr(seed_doc, "trivia_answer_key_pending", 0) else correct,
-			"materia": getattr(seed_doc, "trivia_materia", None) or "",
-			"assunto": getattr(seed_doc, "trivia_assunto", None) or "",
-			"banca": getattr(seed_doc, "trivia_banca", None) or "",
-			"ano": getattr(seed_doc, "trivia_ano", None) or "",
-			"depreciada": bool(int(getattr(seed_doc, "trivia_deprecated", 0) or 0)),
-			"norma_revogada": getattr(seed_doc, "trivia_deprecated_law", None) or "",
-			"substituida_por": getattr(seed_doc, "trivia_replacement_law", None) or "",
-			"resumo_mudanca": getattr(seed_doc, "trivia_deprecation_note", None) or "",
-		}
-		if use_teacher_materials and getattr(seed_doc, "trivia_general_explanation", None):
-			seed_payload["comentario_do_professor"] = _plain_snippet(
-				seed_doc.trivia_general_explanation, 2500
-			)
-
-	keywords = _extract_keywords(
-		f"{clean_prompt} {seed_payload.get('title', '')} {seed_payload.get('assunto', '')} {seed_payload.get('materia', '')}"
-	)
+	context = _pedagogical_context(seed_doc, clean_prompt, use_teacher_materials)
 	bank_candidates = _find_related_bank_questions(
 		seed_doc=seed_doc, prompt=clean_prompt, subject=subject, topic=topic, limit=20
 	)
-	knowledge_pages = (
-		_gather_knowledge_context(seed_doc=seed_doc, keywords=keywords) if use_teacher_materials else []
-	)
-
 	context_payload = {
 		"pergunta_ou_instrucao_do_professor": clean_prompt,
-		"questao_semente": seed_payload or None,
+		"questao_semente": context.get("questao_referencia"),
+		"comentario_do_professor": context.get("comentario_do_professor"),
 		"metodologia": methodology_text,
-		"paginas_de_conhecimento": knowledge_pages,
+		"paginas_de_conhecimento": context.get("paginas_de_conhecimento", []),
 		"questoes_disponiveis_no_banco": [
 			{
 				"name": q["name"],
 				"qcode": q["qcode"],
 				"title": q["title"],
+				"enunciado": q["enunciado"],
 				"materia": q["materia"],
 				"assunto": q["assunto"],
 				"objetivo_de_aprendizagem": q["learning_objective"],
@@ -640,14 +679,24 @@ def plan_course_blueprint(
 
 	adapter = get_ai_adapter(settings)
 	messages, schema = _build_course_blueprint_messages(context_payload, clean_level)
-	blueprint = _chat_json_retry(adapter, messages, "athena_course_blueprint", schema, 3500)
-	blueprint = _clamp_blueprint(blueprint, clean_level)
-
 	valid_names = {q["name"] for q in bank_candidates}
-	rec_names = [n for n in (blueprint.get("recommended_question_names") or []) if n in valid_names]
-	if seed_doc and seed_doc.name in valid_names and seed_doc.name not in rec_names:
-		rec_names.insert(0, seed_doc.name)
 
+	def validate_plan(plan):
+		problem = _validate_generated_blueprint(plan)
+		if problem:
+			return problem
+		selected = plan.get("recommended_question_names") or []
+		if not isinstance(selected, list) or any(not isinstance(q, str) for q in selected):
+			return "informe os IDs do banco como uma lista de textos"
+		if not valid_names.intersection(selected) and not any(
+			str(lesson.get("retrieval") or "").strip()
+			for chapter in plan["chapters"] for lesson in chapter["lessons"]
+		):
+			return "planeje uma verificação de aprendizagem independente quando não houver item elegível do banco"
+		return None
+
+	blueprint = _chat_json_retry(adapter, messages, "athena_course_blueprint", schema, 3500, validator=validate_plan)
+	rec_names = [n for n in (blueprint.get("recommended_question_names") or []) if n in valid_names]
 	blueprint["recommended_question_names"] = list(dict.fromkeys(rec_names))
 	return {
 		"blueprint": blueprint,
@@ -748,18 +797,33 @@ def _progress(run_name: str, percent: float, text: str) -> None:
 def _pedagogical_context(seed_doc, prompt: str, use_teacher_materials: bool) -> dict[str, Any]:
 	ctx: dict[str, Any] = {"orientacao_do_professor": str(prompt or "").strip()}
 	if seed_doc is not None:
+		evidence = _question_payload(seed_doc)
 		ctx["questao_referencia"] = {
-			"enunciado": strip_question_embeds(getattr(seed_doc, "question", "") or ""),
-			"materia": getattr(seed_doc, "trivia_materia", None) or "",
-			"assunto": getattr(seed_doc, "trivia_assunto", None) or "",
-			"depreciada": bool(int(getattr(seed_doc, "trivia_deprecated", 0) or 0)),
-			"norma_revogada": getattr(seed_doc, "trivia_deprecated_law", None) or "",
-			"substituida_por": getattr(seed_doc, "trivia_replacement_law", None) or "",
+			"enunciado": evidence["enunciado"],
+			"texto_apoio": evidence.get("texto_apoio") or "",
+			"alternativas": evidence["options"],
+			"gabarito_registrado": evidence["correct_options"],
+			"gabarito_pendente": evidence["answer_key_pending"],
+			"objetivo_de_aprendizagem": evidence["learning_objective"],
+			"rascunho_anterior_da_ia": _plain_snippet(evidence["explanation"], 1200),
+			"materia": evidence["materia"],
+			"assunto": evidence["assunto"],
+			"banca": evidence["banca"],
+			"ano": evidence["ano"],
+			"depreciada": evidence["deprecated"],
+			"norma_revogada": evidence["deprecated_law"],
+			"substituida_por": evidence["replacement_law"],
+			"resumo_mudanca": evidence["deprecation_note"],
 		}
 		if use_teacher_materials and getattr(seed_doc, "trivia_general_explanation", None):
 			ctx["comentario_do_professor"] = _plain_snippet(seed_doc.trivia_general_explanation, 2500)
 	if use_teacher_materials:
-		ctx["paginas_de_conhecimento"] = _gather_knowledge_context(seed_doc=seed_doc)
+		item = ctx.get("questao_referencia") or {}
+		keywords = _extract_keywords(
+			f"{prompt} {getattr(seed_doc, 'trivia_title', '') or ''} {item.get('assunto') or ''} {item.get('materia') or ''}"
+		)
+		ctx["paginas_de_conhecimento"] = _gather_knowledge_context(seed_doc=seed_doc, keywords=keywords)
+
 	return ctx
 
 
@@ -836,13 +900,16 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				chapter_doc.save(ignore_permissions=True)
 			last_chapter_doc = chapter_doc
 
-		selected = list(
-			dict.fromkeys(
-				str(q).strip()
-				for q in (blueprint.get("recommended_question_names") or [])
-				if str(q).strip() and frappe.db.exists("LMS Question", str(q).strip())
-			)
-		)
+		selected = {}
+		if p.get("include_quiz", True):
+			for name in dict.fromkeys(str(q).strip() for q in (blueprint.get("recommended_question_names") or [])):
+				if not name or not frappe.db.exists("LMS Question", name):
+					continue
+				question = frappe.get_doc("LMS Question", name)
+				if getattr(question, "trivia_status", None) == "Ready" and not int(
+					getattr(question, "trivia_answer_key_pending", 0) or 0
+				):
+					selected[name] = question
 
 		if p.get("include_quiz", True) and selected and last_chapter_doc is not None:
 			quiz_title = _unique_quiz_title(blueprint.get("quiz_title") or f"Fixação · {course.title}")
@@ -854,8 +921,7 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				quiz_doc.course = course.name
 
 			total_marks = 0
-			for q_name in selected:
-				q_doc = frappe.get_doc("LMS Question", q_name)
+			for q_doc in selected.values():
 				q_marks = (
 					0
 					if int(getattr(q_doc, "trivia_deprecated", 0) or 0)
@@ -949,7 +1015,9 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 
 		methodology_text = _load_methodology(p.get("methodology"))
 		seed_doc = None
-		if p.get("seed_question") and frappe.db.exists("LMS Question", p["seed_question"]):
+		if p.get("seed_question"):
+			if not frappe.db.exists("LMS Question", p["seed_question"]):
+				raise UnrecoverableJobError("A questão de referência não existe mais. Edite a ementa e escolha outra fonte.")
 			seed_doc = frappe.get_doc("LMS Question", p["seed_question"])
 		context = _pedagogical_context(seed_doc, p.get("prompt", ""), p.get("use_teacher_materials", True))
 
@@ -961,7 +1029,13 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 			course_title = str(blueprint.get("course_title") or "Novo Curso · Athena").strip()[:135]
 
 		syllabus = [
-			{"capitulo": c.get("title"), "aulas": [l.get("title") for l in (c.get("lessons") or [])]}
+			{
+				"capitulo": c.get("title"),
+				"aulas": [
+					{"titulo": lesson.get("title"), "objetivo": lesson.get("objective")}
+					for lesson in c.get("lessons") or []
+				],
+			}
 			for c in chapters
 		]
 
@@ -978,32 +1052,41 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 			for li, les_spec in enumerate(ch_spec.get("lessons") or []):
 				key = f"{ci}.{li}"
 				les_title = str(les_spec.get("title") or "Aula").strip()[:135]
-				if key not in generated:
+				messages, schema = _build_lesson_writer_messages(
+					course_title=course_title,
+					chapter_title=ch_title,
+					lesson_spec={
+						"title": les_title,
+						"objective": str(les_spec.get("objective") or ""),
+						"key_points": les_spec.get("key_points") or [],
+						"retrieval": les_spec.get("retrieval") or "",
+					},
+					level=level,
+					methodology_text=methodology_text,
+					pedagogical_context=context,
+					syllabus=syllabus,
+					previous_lessons=summaries,
+					learning_outcome=blueprint.get("learning_outcome") or "",
+					source_limitations=blueprint.get("source_limitations") or "",
+				)
+				input_hash = hashlib.sha256(
+					json.dumps([adapter.model, messages, schema], sort_keys=True, ensure_ascii=False).encode("utf-8")
+				).hexdigest()
+				cached_lesson = generated.get(key) or {}
+				if cached_lesson.get("input_hash") != input_hash or _validate_lesson(cached_lesson):
 					_progress(
 						run_name, done * 100 / total, f"Gerando aula {done + 1}/{total}: {les_title[:60]}"
-					)
-					messages, schema = _build_lesson_writer_messages(
-						course_title=course_title,
-						chapter_title=ch_title,
-						lesson_spec={
-							"title": les_title,
-							"objective": str(les_spec.get("objective") or ""),
-							"key_points": les_spec.get("key_points") or [],
-						},
-						level=level,
-						methodology_text=methodology_text,
-						pedagogical_context=context,
-						syllabus=syllabus,
-						previous_lessons=summaries,
 					)
 					data = _chat_json_retry(
 						adapter, messages, "athena_course_lesson", schema, 5500, validator=_validate_lesson
 					)
-					generated[key] = {"html_content": data["html_content"], "summary": data["summary"]}
+					generated[key] = {
+						"html_content": data["html_content"], "summary": data["summary"], "input_hash": input_hash,
+					}
 					save_run_checkpoint(
 						run_name,
 						{"lessons": generated},
-						summary=f"{len(generated)}/{total} aula(s) salva(s) no banco",
+						summary=f"{done + 1}/{total} aula(s) validada(s) no banco",
 					)
 					cache.set_value(_lessons_key(run_name), generated, expires_in_sec=RESUME_TTL)
 				summaries.append({"titulo": les_title, "resumo": generated[key]["summary"]})
@@ -1166,9 +1249,15 @@ def start_course_generation(
 	course_label = str(p["blueprint"].get("course_title") or p.get("target_course") or "Curso")[:80]
 	run_name = _new_run(status="Queued", current_operation=f"Na fila: {course_label}", parameters=p)
 
-	# If edited from a prior failed/errored run, carry over any already-generated lessons whose titles still match!
-	if reuse_from_run and frappe.db.exists("Trivia Sync Run", reuse_from_run):
-		prior_lessons = load_run_checkpoint(reuse_from_run).get("lessons") or {}
+	# The worker verifies every copied lesson against its current generation inputs.
+	if reuse_from_run and (frappe.db.get_value("Trivia Sync Run", reuse_from_run, "owner") == frappe.session.user
+		or ("System Manager" in frappe.get_roles() and frappe.db.exists("Trivia Sync Run", reuse_from_run))
+	):
+		prior_lessons = {
+			key: lesson
+			for key, lesson in (load_run_checkpoint(reuse_from_run).get("lessons") or {}).items()
+			if lesson.get("input_hash")
+		}
 		if prior_lessons:
 			save_run_checkpoint(
 				run_name,

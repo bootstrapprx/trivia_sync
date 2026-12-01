@@ -86,6 +86,78 @@ class TestAIEnricher(unittest.TestCase):
 		self.assertIn("só atribua um erro conceitual", prompt)
 		self.assertIn("não pode ser determinada com segurança", prompt)
 
+	def test_ambiguous_item_does_not_return_keyed_option_feedback(self):
+		adapter = self.module._BaseAIAdapter()
+		model_result = {
+			"evidence_status": "ambiguous",
+			"evidence_limitations": "As alternativas A e B são compatíveis com o enunciado.",
+			"option_explanations": {letter: "Justificativa definitiva." for letter in "ABCD"},
+		}
+		with patch.object(adapter, "_chat_json", return_value=model_result):
+			result = adapter.draft_option_explanations(self.question())
+		self.assertEqual(result["explanations"], {})
+		self.assertIn("A e B", result["evidence_limitations"])
+
+	def test_unsupported_deprecation_does_not_write_a_current_law_claim(self):
+		adapter = self.module._BaseAIAdapter()
+		model_result = {
+			"difficulty_stars": 3,
+			"evidence_status": "supported",
+			"option_explanations": {letter: "Justificativa da opção." for letter in "ABCD"},
+			"is_deprecated": True,
+			"deprecation_evidence": "Regra X substituída pela regra Y.",
+			"replacement_law": "Regra Y",
+		}
+		with patch.object(adapter, "_chat_json", return_value=model_result):
+			result = adapter.enrich_full(self.question())
+		self.assertFalse(result["is_deprecated"])
+		self.assertEqual(result["option_explanations"], {})
+
+	def test_supported_deprecation_keeps_metadata_documented_by_source(self):
+		adapter = self.module._BaseAIAdapter()
+		excerpt = "O procedimento X foi substituído pelo procedimento Y em 1º de janeiro."
+		model_result = {
+			"difficulty_stars": 3,
+			"evidence_status": "supported",
+			"option_explanations": {letter: "Justificativa da opção." for letter in "ABCD"},
+			"is_deprecated": True,
+			"deprecation_evidence": excerpt,
+			"replacement_law": "Procedimento Y",
+		}
+		with patch.object(adapter, "_chat_json", return_value=model_result):
+			result = adapter.enrich_full({**self.question(), "texto_apoio": f"Manual do exercício. {excerpt}"})
+		self.assertTrue(result["is_deprecated"])
+		self.assertEqual(result["replacement_law"], "Procedimento Y")
+
+	def test_abstaining_from_draft_does_not_overwrite_existing_question_feedback(self):
+		doc = types.SimpleNamespace(name="Q-1", trivia_status="Ready", explanation_1="Comentário editorial existente.")
+		frappe = self.module.frappe
+		adapter = self.module._BaseAIAdapter()
+		with patch.object(frappe, "only_for", create=True), patch.object(
+			frappe, "get_single", return_value=FakeSettings(), create=True
+		), patch.object(frappe, "get_doc", return_value=doc, create=True), patch.object(
+			self.module, "get_ai_adapter", return_value=adapter
+		), patch.object(adapter, "_chat_json", return_value={
+			"evidence_status": "insufficient", "evidence_limitations": "Falta o texto de apoio.",
+		}):
+			doc.option_1 = "Opção A."
+			doc.option_2 = "Opção B."
+			result = self.module.draft_question_option_explanations(doc.name)
+		self.assertEqual(doc.explanation_1, "Comentário editorial existente.")
+		self.assertEqual(result["option_explanations"], {})
+		self.assertEqual(result["evidence_limitations"], "Falta o texto de apoio.")
+
+	def test_knowledge_extraction_can_abstain_and_sees_item_evidence(self):
+		adapter = self.module._BaseAIAdapter()
+		question = {**self.question(), "learning_objective": "Distinguir condições de aplicação.", "texto_apoio": "Trecho incompleto."}
+		with patch.object(adapter, "_chat_json", return_value={"concepts": [], "limitations": "Falta o fim do texto."}) as chat:
+			result = adapter.extract_knowledge_concepts(question)
+		self.assertEqual(result["concepts"], [])
+		self.assertEqual(result["limitations"], "Falta o fim do texto.")
+		payload = json.loads(chat.call_args.args[0][1]["content"])
+		self.assertEqual(payload["objetivo_de_aprendizagem"], question["learning_objective"])
+		self.assertEqual(payload["gabarito_registrado"], ["A"])
+
 	def test_review_contract_distinguishes_outcomes_and_requires_evidence_reporting(self):
 		messages, schema, _ = self.module._build_review_debate_messages(
 			self.question(), reviewer_feedback="A evidência citada não sustenta a chave atual."
@@ -175,10 +247,14 @@ class TestAIEnricher(unittest.TestCase):
 				"choices": [{
 					"message": {
 						"content": json.dumps({
-							"A": "Correta.",
-							"B": "Incorreta B sem gabarito.",
-							"C": "Incorreta C sem gabarito.",
-							"D": "Incorreta D sem gabarito.",
+							"evidence_status": "supported",
+							"evidence_limitations": "",
+							"option_explanations": {
+								"A": "Correta.",
+								"B": "Incorreta B sem gabarito.",
+								"C": "Incorreta C sem gabarito.",
+								"D": "Incorreta D sem gabarito.",
+							},
 						})
 					}
 				}]

@@ -72,11 +72,12 @@ def _append_unique_knowledge_link(doc, fieldname: str, target_name: str) -> bool
 def link_knowledge_concepts(question, concepts: list[dict], ai_model: str | None = None) -> dict:
 	subject = getattr(question, "trivia_subject_link", None) or getattr(question, "trivia_materia", None)
 	topic = getattr(question, "trivia_topic_link", None) or getattr(question, "trivia_assunto", None)
+	subject_link = subject if subject and frappe.db.exists("Trivia Subject", subject) else None
+	topic_link = topic if topic and frappe.db.exists("Trivia Topic", topic) else None
 	link_field = "trivia_knowledge_pages" if hasattr(question, "trivia_knowledge_pages") or getattr(question, "doctype", None) == "LMS Question" else "knowledge_pages"
 	created = []
 	reused = []
 	linked = []
-	main_pages = []
 
 	for concept in concepts or []:
 		if not isinstance(concept, dict) or not (concept.get("title") or "").strip():
@@ -87,20 +88,30 @@ def link_knowledge_concepts(question, concepts: list[dict], ai_model: str | None
 			explanation=concept.get("explanation") or "",
 			examples=concept.get("examples") or "",
 			exam_traps=concept.get("exam_traps") or "",
-			trivia_subject=subject if subject and hasattr(frappe, "db") and frappe.db.exists("Trivia Subject", subject) else (subject if not hasattr(frappe.db, "exists") else None),
-			trivia_topic=topic if topic and hasattr(frappe, "db") and frappe.db.exists("Trivia Topic", topic) else (topic if not hasattr(frappe.db, "exists") else None),
+			trivia_subject=subject_link,
+			trivia_topic=topic_link,
 			origin="AI",
 			ai_model=ai_model,
 		)
 		main_name = main_res["name"]
-		main_pages.append(main_name)
 		(created if main_res["created"] else reused).append(main_name)
 		if _append_unique_knowledge_link(question, link_field, main_name):
 			linked.append(main_name)
 
-		sub_names = []
-		for sub in concept.get("sub_concepts") or []:
+		sub_concepts = concept.get("sub_concepts") or []
+		if not sub_concepts:
+			continue
+		main_doc = frappe.get_doc("Trivia Knowledge Page", main_name)
+		if main_doc.status != "Draft":
+			continue
+		changed = False
+		for sub in sub_concepts:
 			if not isinstance(sub, dict) or not (sub.get("title") or "").strip():
+				continue
+			relation = sub.get("relationship")
+			if relation not in ("component", "prerequisite", "supporting", "extension") or not str(sub.get("connection") or "").strip():
+				continue
+			if slugify_concept(sub["title"]) == main_res["slug"]:
 				continue
 			sub_res = upsert_knowledge_page(
 				title=sub["title"],
@@ -108,27 +119,18 @@ def link_knowledge_concepts(question, concepts: list[dict], ai_model: str | None
 				explanation=sub.get("explanation") or "",
 				examples=sub.get("examples") or "",
 				exam_traps=sub.get("exam_traps") or "",
-				parent_concept=main_name,
-				trivia_subject=subject,
-				trivia_topic=topic,
+				parent_concept=main_name if relation == "component" else None,
+				trivia_subject=subject_link,
+				trivia_topic=topic_link,
 				origin="AI",
 				ai_model=ai_model,
 			)
 			sub_name = sub_res["name"]
-			sub_names.append(sub_name)
 			(created if sub_res["created"] else reused).append(sub_name)
-
-		if sub_names:
-			try:
-				main_doc = frappe.get_doc("Trivia Knowledge Page", main_name)
-				changed = False
-				for sub_name in sub_names:
-					if _append_unique_knowledge_link(main_doc, "related_concepts", sub_name):
-						changed = True
-				if changed:
-					main_doc.save(ignore_permissions=True)
-			except Exception:
-				pass
+			if _append_unique_knowledge_link(main_doc, "related_concepts", sub_name):
+				changed = True
+		if changed:
+			main_doc.save(ignore_permissions=True)
 
 	return {
 		"knowledge_pages_linked": linked,

@@ -50,6 +50,21 @@ class TestLearningContent(unittest.TestCase):
 		_ensure_frappe_stub()
 		cls.module = importlib.import_module("trivia_sync.integrations.learning_content")
 
+	def test_material_sources_include_supporting_evidence_and_objective_but_no_key(self):
+		frappe = self.module.frappe
+		question = {
+			"name": "Q-1", "question": "Qual inferência é válida?", "trivia_texto_apoio": "ST-1",
+			"trivia_ai_learning_objective": "Identificar uma conclusão sustentada.", "is_correct_1": 1,
+		}
+		with patch.object(frappe, "get_all", side_effect=[
+			[question], [{"name": "ST-1", "conteudo": "O relato cobre apenas o grupo observado."}],
+		]):
+			rows = self.module._query_lms_sources()
+		prompt_sources = json.loads(self.module._prompt("Inferência", "", "360", rows, "", "lesson"))["fontes_questoes"]
+		self.assertEqual(prompt_sources[0]["texto_apoio"], "O relato cobre apenas o grupo observado.")
+		self.assertEqual(prompt_sources[0]["objetivo_de_aprendizagem"], "Identificar uma conclusão sustentada.")
+		self.assertNotIn("is_correct_1", prompt_sources[0])
+
 	def test_direct_course_lesson_draft_preserves_existing_editorjs_blocks(self):
 		frappe = self.module.frappe
 		lesson = types.SimpleNamespace(

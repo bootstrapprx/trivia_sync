@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import select
 import shutil
@@ -9,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import frappe
@@ -29,7 +29,14 @@ from trivia_sync.integrations.lms_questions import (
 	extract_lms_question_options,
 	strip_question_embeds,
 )
-from trivia_sync.integrations.pedagogy import depth_guidance
+from trivia_sync.integrations.pedagogy import (
+	EDITORIAL_GUIDANCE,
+	GENERAL_PEDAGOGY,
+	HISTORICAL_GUIDANCE,
+	ITEM_EVIDENCE,
+	REASONING_GUIDANCE,
+	depth_guidance,
+)
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-6-luna"
@@ -74,6 +81,38 @@ SCHEMA = {
 	},
 	"required": ["difficulty_stars", "difficulty_label", "reason", "learning_objective", "topics"],
 }
+
+
+EVIDENCE_FIELDS = {
+	"evidence_status": {"type": "string", "enum": ["supported", "ambiguous", "insufficient"]},
+	"evidence_limitations": {"type": "string", "maxLength": 500},
+}
+OPTION_FEEDBACK_GUIDANCE = (
+	"Use evidence_status=supported se as evidências sustentarem o gabarito registrado; ambiguous se houver interpretações "
+	"ou respostas concorrentes; insufficient se faltar evidência decisiva. Nos dois últimos casos explique a lacuna "
+	"em evidence_limitations e devolva textos vazios em option_explanations. "
+	"Com gabarito sustentado, explique o critério decisivo da opção correta. Nas demais opções, só atribua um erro conceitual "
+	"quando sustentado. Diga qual condição a opção ignora ou em que passo falha, em vez de responder apenas com uma pergunta. "
+	"Uma opção pode ser apenas irrelevante; quando a razão não pode ser determinada com segurança, "
+	"diga isso sem atribuir uma intenção ao aluno. Nunca revele, cite ou dê dica de qual é a alternativa correta nesse feedback."
+)
+
+
+def _normalize_option_feedback(result: dict[str, Any], letters: list[str]) -> dict[str, str]:
+	status = result.get("evidence_status")
+	if status in ("ambiguous", "insufficient"):
+		if not str(result.get("evidence_limitations") or "").strip():
+			raise AIEnrichmentError("The AI provider did not explain why the answer key could not be supported.")
+		return {}
+	if status != "supported":
+		raise AIEnrichmentError("The AI provider returned an invalid evidence status.")
+	raw_explanations = result.get("option_explanations")
+	if not isinstance(raw_explanations, dict):
+		raise AIEnrichmentError("The AI provider returned invalid option_explanations.")
+	explanations = {letter: str(raw_explanations.get(letter) or "").strip() for letter in letters}
+	if any(not text for text in explanations.values()):
+		raise AIEnrichmentError("The AI provider returned empty explanations for one or more alternatives.")
+	return explanations
 
 
 def _repair_json_text(candidate: str) -> str:
@@ -175,6 +214,7 @@ def _build_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str, str
 				"Classifique a dificuldade usando a exigência efetiva da questão e as evidências disponíveis, "
 				"sem alterar o conteúdo do enunciado, das alternativas ou do gabarito. "
 				"Considere conhecimento prévio exigido, quantidade de inferências, ambiguidades e dependência de legislação específica. "
+				f"{ITEM_EVIDENCE} Expresse learning_objective como uma ação observável do aluno, ligada ao conhecimento efetivamente avaliado. "
 				"Não confunda dificuldade do item com profundidade conceitual do tema nem com extensão de uma aula ou curso. "
 				"1) Em friendly_title, crie um nome reduzido, amigável e altamente buscável (máx. 110 caracteres) que resuma o tema central da questão "
 				"(ex.: 'PCASP · Registro contábil de contribuição patronal ao RPPS (FCC 2015)'). Nunca copie mecanicamente o começo do enunciado com reticências. "
@@ -193,6 +233,7 @@ def _build_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str, str
 					"enunciado": question.get("enunciado"),
 					"alternativas": options,
 					"gabarito": question.get("correct_option"),
+					"gabarito_pendente": bool(question.get("answer_key_pending")),
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
@@ -218,8 +259,8 @@ def _build_material_messages(prompt: str, level: str, material_kind: str) -> tup
 			"content": (
 				"Você é Athena, uma professora que ensina para compreensão e transferência, não para produzir texto por volume. "
 				"Escreva em português brasileiro e siga o objetivo cognitivo abaixo, sem impor estrutura fixa. "
-				f"{depth_guidance(level)} "
-				"Use as fontes fornecidas como evidência principal; não invente fatos, normas, citações ou exceções. "
+				f"{depth_guidance(level)} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} {EDITORIAL_GUIDANCE} "
+				"Conecte os conceitos por dependência ou contraste quando houver base. Use prática ou reflexão original para verificar o objetivo, com critério de resposta, quando útil. "
 				"Não revele respostas diretas de questões de prática. Retorne apenas o JSON solicitado."
 			),
 		},
@@ -235,35 +276,25 @@ def _build_option_explanations_messages(question: dict[str, Any]) -> tuple[list[
 	ordered_letters = sorted(str(letter).upper() for letter, value in options.items() if value not in (None, ""))
 	if not ordered_letters:
 		raise AIEnrichmentError("Question has no alternatives to explain.")
+	option_schema = {
+		"type": "object",
+		"additionalProperties": False,
+		"properties": {letter: {"type": "string", "maxLength": 1200} for letter in ordered_letters},
+		"required": ordered_letters,
+	}
 	schema = {
 		"type": "object",
 		"additionalProperties": False,
-		"properties": {letter: {"type": "string", "minLength": 10, "maxLength": 1200} for letter in ordered_letters},
-		"required": ordered_letters,
+		"properties": {**EVIDENCE_FIELDS, "option_explanations": option_schema},
+		"required": [*EVIDENCE_FIELDS, "option_explanations"],
 	}
-	deprecation_clause = ""
-	if question.get("deprecated"):
-		deprecation_clause = (
-			"ATENÇÃO — QUESTÃO DEPRECIADA / LEGISLAÇÃO SUPERADA: "
-			f"Norma revogada: {question.get('deprecated_law') or 'não especificada'}. "
-			f"Substituída por: {question.get('replacement_law') or 'legislação vigente aplicável'}. "
-			"Nas explicações, contextualize explicitamente COMO ERA à época da prova e COMO É HOJE na legislação vigente, "
-			"para que o estudante compreenda a evolução do legislador (mantendo a regra de não entregar o gabarito nas incorretas). "
-		)
 	messages = [
 		{
 			"role": "system",
 			"content": (
 				"Você é Athena, professora especialista em concursos públicos brasileiros. "
-				"Explique em português brasileiro com precisão e diferencie por que a resposta é sustentada, qual conhecimento permite resolvê-la e como aplicar o raciocínio. "
-				"Use o texto_apoio e os dados da questão como evidência principal; não invente dispositivos legais, citações ou exceções. "
-				f"{deprecation_clause}"
-				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: só atribua um erro conceitual quando a alternativa e as fontes o sustentarem. "
-				"Se não houver base suficiente para inferir a razão, diga que ela não pode ser determinada com segurança. "
-				"Nunca revele, cite, referencie ou dê dica de qual é a alternativa correta "
-				"(nunca escreva frases como 'conforme a alternativa A' — o estudante verá essa mensagem ao errar). "
-				"Para a(s) alternativa(s) correta(s), explique claramente por que ela responde ao enunciado. "
-				"Retorne exclusivamente o JSON solicitado com uma chave para cada letra."
+				f"{GENERAL_PEDAGOGY} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} {REASONING_GUIDANCE} {OPTION_FEEDBACK_GUIDANCE} "
+				"Responda em português brasileiro no JSON solicitado."
 			),
 		},
 		{
@@ -273,8 +304,9 @@ def _build_option_explanations_messages(question: dict[str, Any]) -> tuple[list[
 					"texto_apoio": question.get("texto_apoio") or "",
 					"enunciado": question.get("enunciado"),
 					"alternativas": options,
-					"gabarito_correto": question.get("correct_options") or [question.get("correct_option")],
-					"comentario_geral": question.get("explanation") or "",
+					"gabarito_registrado": question.get("correct_options") or [],
+					"gabarito_pendente": bool(question.get("answer_key_pending")),
+					"rascunho_anterior_da_ia": question.get("explanation") or "",
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
@@ -300,6 +332,7 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 		raise AIEnrichmentError("Question has no alternatives to enrich.")
 	syllabus_candidates = question.get("syllabus_candidates") or []
 	properties: dict[str, Any] = {
+		**EVIDENCE_FIELDS,
 		"difficulty_stars": {"type": "integer", "minimum": 1, "maximum": 5},
 		"difficulty_label": {"type": "string", "enum": ["Muito fácil", "Fácil", "Média", "Difícil", "Muito difícil"]},
 		"reason": {"type": "string", "minLength": 20, "maxLength": 800},
@@ -316,17 +349,20 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 			"required": ordered_letters,
 		},
 		"is_deprecated": {"type": "boolean"},
+		"deprecation_evidence": {"type": "string", "maxLength": 500},
 		"deprecated_law": {"type": "string", "maxLength": 160},
 		"replacement_law": {"type": "string", "maxLength": 160},
 		"deprecation_note": {"type": "string", "maxLength": 500},
 		"option_explanations": {
 			"type": "object",
 			"additionalProperties": False,
-			"properties": {letter: {"type": "string", "minLength": 10, "maxLength": 1200} for letter in ordered_letters},
+			"properties": {letter: {"type": "string", "maxLength": 1200} for letter in ordered_letters},
 			"required": ordered_letters,
 		},
 	}
 	required_fields = [
+		*EVIDENCE_FIELDS,
+		"deprecation_evidence",
 		"difficulty_stars",
 		"difficulty_label",
 		"reason",
@@ -352,21 +388,19 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 			"role": "system",
 			"content": (
 				"Você é Athena, professora especialista em avaliação de concursos públicos brasileiros. "
-				"Analise a questão em português brasileiro sem alterar enunciado, alternativas ou gabarito. Trate o material fornecido como evidência principal; não invente normas, citações, exceções ou fatos. "
-				"1) Classifique a dificuldade (1 a 5 estrelas), justificativa técnica, objetivo de aprendizagem, tópicos, matéria e assunto. "
+				f"{GENERAL_PEDAGOGY} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} {REASONING_GUIDANCE} {OPTION_FEEDBACK_GUIDANCE} "
+				"1) Classifique a dificuldade do item (1 a 5 estrelas), com justificativa técnica, separada da profundidade de ensino. Em learning_objective, identifique o conhecimento central e a ação que demonstra domínio. Use tópicos diretamente relacionados. "
 				"2) Em friendly_title, crie um nome reduzido, amigável e altamente buscável (máx. 110 caracteres) que resuma o tema central da questão "
 				"(ex.: 'PCASP · Registro contábil de contribuição patronal ao RPPS (FCC 2015)'). Nunca copie mecanicamente o começo do enunciado com reticências. "
 				"3) Em formatted_options, melhore APENAS a estética/legibilidade visual de cada alternativa "
 				"(quebras de linha <br>, negrito <strong> em rótulos como 'D -', 'C -', 'I.', 'II.', 'III.'), "
 				"SEM ALTERAR, ADICIONAR OU REMOVER NENHUMA PALAVRA, NÚMERO OU PONTUAÇÃO do texto original. Se a alternativa já estiver limpa e curta, devolva-a exatamente igual. "
 				"4) Se houver itens em ementa_candidatos, selecione em syllabus_topic_ids apenas os IDs (campo 'name') que correspondem diretamente à questão (ou lista vazia se nenhum se aplicar). "
-				"5) VERIFICAÇÃO DE LEGISLAÇÃO REVOGADA / QUESTÃO DEPRECIADA: verifique se a questão já vem marcada com depreciada=true OU se cobra legislação/regra integralmente revogada ou superada no ordenamento atual (ex.: Lei nº 8.666/1993 substituída pela Lei nº 14.133/2021, CPC/1973 substituído pelo CPC/2015, etc.). "
-				"Se for depreciada, retorne is_deprecated=true, preencha deprecated_law, replacement_law e deprecation_note (resumo objetivo do que mudou), e estruture o general_explanation e as option_explanations contextualizando explicitamente 'Como era (à época da prova)' e 'Como é hoje (legislação vigente)', permitindo ao aluno analisar o padrão e a evolução do legislador. "
-				"Caso a questão esteja vigente/atual, retorne is_deprecated=false e strings vazias em deprecated_law, replacement_law e deprecation_note. "
-				"6) Em general_explanation, ensine o conhecimento e o raciocínio que tornam a resposta possível, sem apenas repeti-la. "
-				"7) Em option_explanations, diferencie o papel de cada alternativa; só atribua uma falha/misconcepção quando houver apoio no enunciado ou nas fontes. Se a razão não for inferível, declare essa limitação sem inventá-la. "
-				"REGRA CRÍTICA PARA ALTERNATIVAS INCORRETAS: nunca revele, cite ou dê dica de qual é a alternativa correta (o aluno verá essa mensagem ao errar). "
-				"Para a(s) alternativa(s) correta(s), explique claramente por que ela responde ao enunciado. "
+				"5) Preserve a marcação histórica fornecida. Para propor nova depreciação ou dados novos sobre a mudança, informe em deprecation_evidence "
+				"um trecho literal do texto_apoio que documente a substituição e limite os campos à mudança descrita nele. "
+				"Se faltar esse trecho, deixe os campos novos vazios e não proponha depreciação; indique a necessidade de revisão se houver dúvida de vigência. "
+				"6) Em general_explanation, ensine a ideia central e deixe uma intervenção breve que valha lembrar: uma pista decisiva, distinção, "
+				"cuidado ou princípio transferível, conforme o caso. Com evidência insuficiente, ensine apenas o que for sustentado. "
 				"Responda exclusivamente no JSON Schema solicitado."
 			),
 		},
@@ -378,8 +412,9 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 					"texto_apoio": question.get("texto_apoio") or "",
 					"enunciado": question.get("enunciado"),
 					"alternativas": options,
-					"gabarito_correto": question.get("correct_options") or [question.get("correct_option")],
-					"comentario_geral": question.get("explanation") or "",
+					"gabarito_registrado": question.get("correct_options") or [],
+					"gabarito_pendente": bool(question.get("answer_key_pending")),
+					"rascunho_anterior_da_ia": question.get("explanation") or "",
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
@@ -407,8 +442,10 @@ def _build_knowledge_concepts_messages(question: dict[str, Any]) -> tuple[list[d
 			"explanation": {"type": "string", "minLength": 20, "maxLength": 2000},
 			"examples": {"type": "string", "maxLength": 1000},
 			"exam_traps": {"type": "string", "maxLength": 800},
+			"relationship": {"type": "string", "enum": ["component", "prerequisite", "supporting", "extension"]},
+			"connection": {"type": "string", "maxLength": 400},
 		},
-		"required": ["title", "summary", "explanation", "examples", "exam_traps"],
+		"required": ["title", "summary", "explanation", "examples", "exam_traps", "relationship", "connection"],
 	}
 	concept_schema = {
 		"type": "object",
@@ -426,19 +463,23 @@ def _build_knowledge_concepts_messages(question: dict[str, Any]) -> tuple[list[d
 	schema = {
 		"type": "object",
 		"additionalProperties": False,
-		"properties": {"concepts": {"type": "array", "items": concept_schema, "minItems": 1, "maxItems": 3}},
-		"required": ["concepts"],
+		"properties": {
+			"concepts": {"type": "array", "items": concept_schema, "maxItems": 3},
+			"limitations": {"type": "string", "maxLength": 500},
+		},
+		"required": ["concepts", "limitations"],
 	}
 	messages = [
 		{
 			"role": "system",
 			"content": (
-				"Você é um professor especialista em concursos públicos brasileiros criando páginas de conhecimento (wiki didática). "
-				"Identifique apenas o conhecimento central realmente avaliado e os pré-requisitos indispensáveis para compreendê-lo ou aplicá-lo. "
-				"Não crie relações para preencher a estrutura: inclua sub-conceitos somente se forem componentes ou dependências diretas e pedagogicamente úteis. "
-				"Use as fontes da questão como evidência principal; não invente regras, citações, exemplos factuais ou exceções. Se a evidência não permitir uma afirmação segura, sinalize essa limitação. "
-				"Para cada conceito e sub-conceito, escreva em português brasileiro: resumo claro, explicação conceitual didática, "
-				"exemplos práticos (SEM copiar nem entregar o gabarito da questão) e pegadinhas frequentes apenas quando sustentadas. "
+				"Você é Athena e reconstrói o conhecimento da questão para páginas didáticas reutilizáveis. "
+				f"{GENERAL_PEDAGOGY} {ITEM_EVIDENCE} {HISTORICAL_GUIDANCE} "
+				"Use concepts para o núcleo realmente avaliado. Em sub_concepts, inclua somente conceitos com relação direta e útil: "
+				"component é parte do núcleo; prerequisite é conhecimento necessário antes dele; supporting esclarece, distingue ou ajuda a aplicar; extension aprofunda seus limites. "
+				"Em connection, descreva como o conceito se relaciona com o núcleo e qual evidência sustenta essa relação. Inclua a conexão na própria explicação para que a página a preserve. "
+				"Omita ligações por afinidade de assunto. Se a questão não sustentar um núcleo identificável, retorne concepts vazio e descreva a lacuna em limitations. "
+				"Descreva conceitos em português brasileiro, com exemplos independentes e armadilhas somente quando úteis e sustentados. Preserve o sigilo do gabarito. "
 				"Responda exclusivamente no JSON Schema solicitado."
 			),
 		},
@@ -449,6 +490,10 @@ def _build_knowledge_concepts_messages(question: dict[str, Any]) -> tuple[list[d
 					"texto_apoio": question.get("texto_apoio") or "",
 					"enunciado": question.get("enunciado"),
 					"alternativas": question.get("options"),
+					"gabarito_registrado": question.get("correct_options") or [],
+					"gabarito_pendente": bool(question.get("answer_key_pending")),
+					"objetivo_de_aprendizagem": question.get("learning_objective"),
+					"limites_da_analise": question.get("evidence_limitations"),
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"topicos": question.get("topics") or [],
@@ -596,10 +641,11 @@ class _BaseAIAdapter:
 	def draft_option_explanations(self, question: dict[str, Any]) -> dict[str, Any]:
 		messages, schema, ordered_letters = _build_option_explanations_messages(question)
 		result = self._chat_json(messages, "option_explanations_draft", schema, 2500)
-		explanations = {letter: str(result.get(letter) or "").strip() for letter in ordered_letters}
-		if any(not text for text in explanations.values()):
-			raise AIEnrichmentError("The AI provider returned empty explanations for one or more alternatives.")
-		return {"explanations": explanations, "model": self.model}
+		return {
+			"explanations": _normalize_option_feedback(result, ordered_letters),
+			"evidence_limitations": str(result.get("evidence_limitations") or "").strip(),
+			"model": self.model,
+		}
 
 	def enrich_full(self, question: dict[str, Any]) -> dict[str, Any]:
 		source = json.dumps(
@@ -625,13 +671,20 @@ class _BaseAIAdapter:
 			raise AIEnrichmentError("The AI adapter returned a difficulty outside the 1 to 5 star range.")
 		result["difficulty_stars"] = stars
 		result["difficulty_label"] = DIFFICULTY_LABELS[stars]
-		raw_explanations = result.get("option_explanations") or {}
-		if not isinstance(raw_explanations, dict):
-			raise AIEnrichmentError("The AI provider returned invalid option_explanations.")
-		explanations = {letter: str(raw_explanations.get(letter) or "").strip() for letter in ordered_letters}
-		if any(not text for text in explanations.values()):
-			raise AIEnrichmentError("The AI provider returned empty explanations for one or more alternatives.")
-		result["option_explanations"] = explanations
+		quoted_evidence = " ".join(str(result.get("deprecation_evidence") or "").split())
+		source_text = " ".join(str(question.get("texto_apoio") or "").split())
+		if len(quoted_evidence) < 20 or quoted_evidence not in source_text:
+			claims_change = (result.get("is_deprecated") and not question.get("deprecated")) or any(
+				result.get(key) and result[key] != question.get(key)
+				for key in ("deprecated_law", "replacement_law", "deprecation_note")
+			)
+			for key in ("deprecated_law", "replacement_law", "deprecation_note"):
+				result[key] = ""
+			result["is_deprecated"] = bool(question.get("deprecated"))
+			if claims_change:
+				limitation = "O material fornecido não confirma a mudança de vigência. A questão precisa de revisão da fonte."
+				result.update(evidence_status="insufficient", evidence_limitations=limitation, general_explanation=limitation)
+		result["option_explanations"] = _normalize_option_feedback(result, ordered_letters)
 		result["enrichment_hash"] = enrichment_hash
 		result["model"] = self.model
 		return result
@@ -639,10 +692,11 @@ class _BaseAIAdapter:
 	def extract_knowledge_concepts(self, question: dict[str, Any]) -> dict[str, Any]:
 		messages, schema = _build_knowledge_concepts_messages(question)
 		result = self._chat_json(messages, "question_knowledge_concepts", schema, 3500)
-		concepts = result.get("concepts") or []
-		if not isinstance(concepts, list) or not concepts:
-			raise AIEnrichmentError("The AI provider returned no knowledge concepts.")
-		return {"concepts": concepts, "model": self.model}
+		concepts = result.get("concepts")
+		limitations = str(result.get("limitations") or "").strip()
+		if not isinstance(concepts, list) or (not concepts and not limitations):
+			raise AIEnrichmentError("The AI provider did not return usable concepts or explain the source limitation.")
+		return {"concepts": concepts, "limitations": limitations, "model": self.model}
 
 	def review_with_feedback(
 		self,
@@ -1151,7 +1205,7 @@ def _question_payload(doc, include_teacher_comment: bool = False) -> dict[str, A
 		options = json.loads(doc.options) if isinstance(doc.options, str) else doc.options
 	if not correct and getattr(doc, "correct_option", None):
 		correct = [doc.correct_option]
-	answer_key_pending = bool(getattr(doc, "trivia_answer_key_pending", 0))
+	answer_key_pending = bool(int(getattr(doc, "trivia_answer_key_pending", 0) or 0))
 	effective_correct = [] if answer_key_pending else correct
 	# Teacher comment (`trivia_general_explanation`) is strictly isolated from initial AI analysis;
 	# it is only shared when explicitly requested during a Réplica/Tréplica debate.
@@ -1168,6 +1222,7 @@ def _question_payload(doc, include_teacher_comment: bool = False) -> dict[str, A
 		"correct_options": effective_correct,
 		"answer_key_pending": answer_key_pending,
 		"current_explanations": explanations,
+		"learning_objective": getattr(doc, "trivia_ai_learning_objective", None) or "",
 		"explanation": explanation_for_ai,
 		"materia": getattr(doc, "trivia_materia", None) or getattr(doc, "materia", None),
 		"assunto": getattr(doc, "trivia_assunto", None) or getattr(doc, "assunto", None),
@@ -1204,6 +1259,27 @@ def _apply_deprecation_fields(doc, data):
 		doc.trivia_replacement_law = str(data["replacement_law"]).strip()[:140]
 	if data.get("deprecation_note") and not getattr(doc, "trivia_deprecation_note", None):
 		doc.trivia_deprecation_note = str(data["deprecation_note"]).strip()[:500]
+
+
+def _apply_full_enrichment(doc, data):
+	_apply_difficulty_fields(doc, data)
+	_apply_deprecation_fields(doc, data)
+	_apply_presentation_fields(doc, data)
+	if data["option_explanations"]:
+		apply_explanations_to_lms_question(doc, data["option_explanations"])
+	comment = str(data.get("general_explanation") or "").strip()
+	limitation = str(data.get("evidence_limitations") or "").strip()
+	if limitation and limitation not in comment:
+		comment = f"{limitation}\n\n{comment}".strip()
+	if comment:
+		doc.trivia_ai_comment = comment
+	return _safe_apply_ai_topics(
+		doc,
+		topics=data.get("topics") or [],
+		suggested_materia=data.get("suggested_materia"),
+		suggested_assunto=data.get("suggested_assunto"),
+		syllabus_topic_names=data.get("syllabus_topic_ids") or [],
+	)
 
 
 def _apply_presentation_fields(doc, data):
@@ -1266,9 +1342,16 @@ def draft_question_option_explanations(question_name: str):
 		)
 	adapter = get_ai_adapter(settings)
 	draft = adapter.draft_option_explanations(_question_payload(doc))
-	apply_explanations_to_lms_question(doc, draft["explanations"])
-	doc.save(ignore_permissions=True)
-	return {"name": doc.name, "option_explanations": draft["explanations"], "model": draft["model"], "trivia_status": doc.trivia_status}
+	if draft["explanations"]:
+		apply_explanations_to_lms_question(doc, draft["explanations"])
+		doc.save(ignore_permissions=True)
+	return {
+		"name": doc.name,
+		"option_explanations": draft["explanations"],
+		"evidence_limitations": draft.get("evidence_limitations", ""),
+		"model": draft["model"],
+		"trivia_status": doc.trivia_status,
+	}
 
 
 def enrich_question_doc(doc, settings_doc=None):
@@ -1316,9 +1399,10 @@ def extract_question_knowledge(question_name: str):
 	from trivia_sync.integrations.knowledge import link_knowledge_concepts
 
 	summary = link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
-	_refresh_question_html(doc)
-	doc.save(ignore_permissions=True)
-	return {"name": doc.name, "model": extracted["model"], **summary}
+	if extracted["concepts"]:
+		_refresh_question_html(doc)
+		doc.save(ignore_permissions=True)
+	return {"name": doc.name, "model": extracted["model"], "evidence_limitations": extracted.get("limitations", ""), **summary}
 
 
 def enrich_question_full(question_name: str):
@@ -1349,28 +1433,20 @@ def enrich_question_full(question_name: str):
 		explanations_out = {}
 	else:
 		data = adapter.enrich_full(payload)
-		_apply_difficulty_fields(doc, data)
-		_apply_deprecation_fields(doc, data)
-		_apply_presentation_fields(doc, data)
-		apply_explanations_to_lms_question(doc, data["option_explanations"])
-		if data.get("general_explanation"):
-			doc.trivia_ai_comment = data["general_explanation"]
-		applied = _safe_apply_ai_topics(
-			doc,
-			topics=data.get("topics") or [],
-			suggested_materia=data.get("suggested_materia"),
-			suggested_assunto=data.get("suggested_assunto"),
-			syllabus_topic_names=data.get("syllabus_topic_ids") or [],
-		)
+		applied = _apply_full_enrichment(doc, data)
 		explanations_out = data["option_explanations"]
 	knowledge_summary = {"knowledge_pages_linked": [], "knowledge_pages_created": [], "knowledge_pages_reused": []}
+	knowledge_limitations = ""
 	try:
 		from trivia_sync.integrations.knowledge import link_knowledge_concepts
 
-		extracted = adapter.extract_knowledge_concepts({**payload, "topics": data.get("topics") or []})
+		extracted = adapter.extract_knowledge_concepts(
+			{**payload, **{key: data.get(key) for key in ("learning_objective", "topics", "evidence_limitations")}}
+		)
 		knowledge_summary = link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
+		knowledge_limitations = extracted.get("limitations", "")
 	except Exception:
-		pass
+		frappe.log_error(frappe.get_traceback(), "Trivia Sync · Athena knowledge extraction")
 	_refresh_question_html(doc)
 	doc.save(ignore_permissions=True)
 	return {
@@ -1382,6 +1458,7 @@ def enrich_question_full(question_name: str):
 		"learning_objective": data["learning_objective"],
 		"topics": data["topics"],
 		"option_explanations": explanations_out,
+		"evidence_limitations": data.get("evidence_limitations") or knowledge_limitations,
 		"model": data["model"],
 		**applied,
 		**knowledge_summary,
@@ -1609,9 +1686,12 @@ def enrich_questions_batch(
 						result["skipped"] += 1
 					else:
 						draft = adapter.draft_option_explanations(payload)
-						apply_explanations_to_lms_question(doc, draft["explanations"])
-						doc.save(ignore_permissions=True)
-						result["enriched"] += 1
+						if draft["explanations"]:
+							apply_explanations_to_lms_question(doc, draft["explanations"])
+							doc.save(ignore_permissions=True)
+							result["enriched"] += 1
+						else:
+							result["skipped"] += 1
 				elif mode == "knowledge":
 					if not force and getattr(doc, "trivia_knowledge_pages", None):
 						result["skipped"] += 1
@@ -1621,12 +1701,15 @@ def enrich_questions_batch(
 						except (TypeError, ValueError):
 							payload["topics"] = []
 						extracted = adapter.extract_knowledge_concepts(payload)
-						from trivia_sync.integrations.knowledge import link_knowledge_concepts
+						if extracted["concepts"]:
+							from trivia_sync.integrations.knowledge import link_knowledge_concepts
 
-						link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
-						_refresh_question_html(doc)
-						doc.save(ignore_permissions=True)
-						result["enriched"] += 1
+							link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
+							_refresh_question_html(doc)
+							doc.save(ignore_permissions=True)
+							result["enriched"] += 1
+						else:
+							result["skipped"] += 1
 				else:  # full
 					already_complete = (
 						bool(getattr(doc, "trivia_ai_enriched_at", None))
@@ -1652,32 +1735,20 @@ def enrich_questions_batch(
 							except Exception:
 								payload["syllabus_candidates"] = []
 							data = adapter.enrich_full(payload)
-							_apply_difficulty_fields(doc, data)
-							_apply_deprecation_fields(doc, data)
-							_apply_presentation_fields(doc, data)
-							apply_explanations_to_lms_question(doc, data["option_explanations"])
-							if data.get("general_explanation"):
-								doc.trivia_ai_comment = data["general_explanation"]
-							_safe_apply_ai_topics(
-								doc,
-								topics=data.get("topics") or [],
-								suggested_materia=data.get("suggested_materia"),
-								suggested_assunto=data.get("suggested_assunto"),
-								syllabus_topic_names=data.get("syllabus_topic_ids") or [],
-							)
+							_apply_full_enrichment(doc, data)
 						if include_knowledge:
 							try:
 								from trivia_sync.integrations.knowledge import link_knowledge_concepts
 
-								extracted = adapter.extract_knowledge_concepts({**payload, "topics": data.get("topics") or []})
+								extracted = adapter.extract_knowledge_concepts(
+									{**payload, **{key: data.get(key) for key in ("learning_objective", "topics", "evidence_limitations")}}
+								)
 								link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
 							except Exception:
-								pass
+								frappe.log_error(frappe.get_traceback(), "Trivia Sync · Athena knowledge extraction")
 						_refresh_question_html(doc)
 						doc.save(ignore_permissions=True)
 						result["enriched"] += 1
-				if include_knowledge and mode == "full":
-					pass
 				completed_names.add(name)
 			except Exception:
 				result["errors"] += 1
@@ -1755,6 +1826,7 @@ def _build_student_reflection_messages(
 			"banca": question.get("banca"),
 			"ano": question.get("ano"),
 			"enunciado": question.get("enunciado"),
+			"objetivo_de_aprendizagem": question.get("learning_objective"),
 			"alternativas": question.get("options") or {},
 			"gabarito_registrado": question.get("correct_options") or [],
 			"gabarito_pendente": bool(question.get("answer_key_pending")),
@@ -1773,7 +1845,9 @@ def _build_student_reflection_messages(
 				"Um aluno decidiu responder a esse desafio. Avalie a resposta do aluno com clareza, cordialidade e rigor técnico, "
 				"tomando o Comentário do Professor e as evidências da questão como referência principal. O gabarito registrado não é fonte infalível; "
 				"não o use se estiver pendente, nem force um veredito único em uma reflexão aberta. Não invente critérios ausentes e não presuma que toda resposta errada revela a mesma concepção equivocada. "
-				"Quando houver cálculo ou comparação entre regras/incisos, mostre o passo a passo de forma didática. "
+				f"{GENERAL_PEDAGOGY} {REASONING_GUIDANCE} "
+				"Identifique o critério do desafio e o que a resposta efetivamente demonstra: reconhecimento, recordação, compreensão, aplicação, raciocínio, transferência ou análise crítica. "
+				"Quando faltar evidência para avaliar, use 'Reflexão registrada' e indique o que permitiria avançar. "
 				"Se o aluno acertou, confirme e reforce o raciocínio; se errou ou acertou parcialmente, identifique o que a resposta demonstra e aponte o ajuste sustentado pelas fontes, sem desanimá-lo. "
 				"Se a resposta for uma reflexão aberta sem gabarito único, use o veredito 'Reflexão registrada' e comente construtivamente. "
 				"Responda sempre em português brasileiro."

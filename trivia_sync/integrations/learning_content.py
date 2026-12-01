@@ -10,7 +10,6 @@ from frappe.utils.pdf import get_pdf
 from trivia_sync.integrations.ai_enricher import OpenAICompatibleAdapter, get_ai_adapter
 from trivia_sync.integrations.lms_questions import strip_question_embeds
 
-
 LEVELS = {"mais", "180", "360"}
 ACTIVE_VERSION_STATUSES = ("Draft", "Pending Approval", "Approved", "Published")
 IMMUTABLE_CONTENT_STATUSES = ("Approved", "Published", "Superseded", "Archived")
@@ -69,25 +68,38 @@ def _query_lms_sources(concurso_cargo=None, trivia_subject=None, trivia_topic=No
 	raw_rows = frappe.get_all(
 		"LMS Question",
 		filters=filters,
-		fields=["name", "trivia_source_key", "trivia_sync_hash", "question", "trivia_materia", "trivia_assunto"],
+		fields=[
+			"name", "trivia_source_key", "trivia_sync_hash", "question", "trivia_materia", "trivia_assunto",
+			"trivia_texto_apoio", "trivia_ai_learning_objective",
+		],
 		order_by="name asc",
 		limit_page_length=200,
 	) or []
+	support_names = sorted({row["trivia_texto_apoio"] for row in raw_rows if row.get("trivia_texto_apoio")})
+	supporting_texts = {}
+	if support_names:
+		support_rows = frappe.get_all(
+			"Trivia Supporting Text", filters={"name": ["in", support_names]}, fields=["name", "conteudo"]
+		) or []
+		supporting_texts = {row["name"]: row.get("conteudo") or "" for row in support_rows}
 
 	sources = []
 	for row in raw_rows:
 		enunciado = strip_question_embeds(row.get("question") or "")
 		key = row.get("trivia_source_key") or f"lms:{row.get('name')}"
 		chash = row.get("trivia_sync_hash") or hashlib.sha256(enunciado.encode("utf-8")).hexdigest()
-		sources.append(
-			{
-				"source_key": key,
-				"content_hash": chash,
-				"enunciado": enunciado,
-				"materia": row.get("trivia_materia"),
-				"assunto": row.get("trivia_assunto"),
-			}
-		)
+		source = {
+			"source_key": key,
+			"content_hash": chash,
+			"enunciado": enunciado,
+			"materia": row.get("trivia_materia"),
+			"assunto": row.get("trivia_assunto"),
+		}
+		if supporting := supporting_texts.get(row.get("trivia_texto_apoio")):
+			source["texto_apoio"] = supporting
+		if objective := row.get("trivia_ai_learning_objective"):
+			source["objetivo_de_aprendizagem"] = objective
+		sources.append(source)
 	return sources
 
 
@@ -125,8 +137,14 @@ def _prompt(title, extra_prompt, level, rows, methodology, kind):
 			"titulo": title,
 			"metodologia": methodology,
 			"instrucoes_adicionais": extra_prompt or "",
-			"fontes_questoes": [{key: row.get(key) for key in ("enunciado", "materia", "assunto")} for row in rows[:60]],
-			"restricoes": ["Não mostrar gabaritos diretos das questões", "Não inventar legislação ou citações"],
+			"fontes_questoes": [
+				{
+					key: row[key]
+					for key in ("enunciado", "materia", "assunto", "texto_apoio", "objetivo_de_aprendizagem")
+					if row.get(key)
+				}
+				for row in rows[:60]
+			],
 		},
 		ensure_ascii=False,
 	)
