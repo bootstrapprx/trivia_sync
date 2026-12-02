@@ -78,6 +78,17 @@ def _normalize_difficulty(raw: str | None, stars: int | None = None) -> str:
 	return "Básica"
 
 
+def _lesson_duration_minutes(lesson) -> int:
+	for field in ("durationMinutes", "duration_minutes", "minutes"):
+		try:
+			value = int(getattr(lesson, field, 0) or 0)
+		except (TypeError, ValueError):
+			continue
+		if value > 0:
+			return value
+	return 0
+
+
 def _normalize_sync_endpoint(raw_url: str) -> str:
 	trimmed = str(raw_url or "").strip().rstrip("/")
 	if not trimmed:
@@ -117,9 +128,10 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 	for idx in range(1, 11):
 		fields.extend([f"option_{idx}", f"is_correct_{idx}", f"explanation_{idx}"])
 	try:
-		# get_list applies the current user's DocType and row-level permissions;
-		# get_all would bypass those checks and could leak restricted questions.
-		rows = frappe.get_list(
+		# export_trivia_catalog is role-gated in api.py. This controlled export
+		# intentionally uses get_all because LMS DocPerms do not include the
+		# custom Trivia Integrator role. Fields and filters limit the payload.
+		rows = frappe.get_all(
 			"LMS Question",
 			filters={
 				"type": "Choices",
@@ -132,7 +144,9 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 			limit_page_length=max(1, min(int(max_questions), 5000)),
 		) or []
 	except Exception:
-		return []
+		if hasattr(frappe, "log_error") and hasattr(frappe, "get_traceback"):
+			frappe.log_error(frappe.get_traceback(), "Trivia Sync · catalog question export")
+		raise
 
 	exported: list[dict[str, Any]] = []
 	for row in rows:
@@ -286,9 +300,10 @@ def build_lms_payload(
 						"title": lesson.title,
 						"subject": subject,
 						"type": "questoes" if lesson.quiz_id else ("video" if lesson.youtube else "aula"),
-						"durationMinutes": 25,
+						"durationMinutes": _lesson_duration_minutes(lesson),
 						"orderIndex": index,
 						"url": lesson.youtube or None,
+						"content": getattr(lesson, "body", None) or getattr(lesson, "content", None) or None,
 						"source": "frappe-lms",
 						"sourceId": lesson.name,
 					}

@@ -52,7 +52,12 @@ class TestFrappeLmsQuestionExport(unittest.TestCase):
 	def test_exports_all_ten_options_and_all_correct_indices_with_legacy_answer_index(self):
 		frappe = self.module.frappe
 		calls = []
-		with patch.object(frappe, "get_list", side_effect=lambda *args, **kwargs: calls.append((args, kwargs)) or [self._row()], create=True):
+		with patch.object(
+			frappe,
+			"get_all",
+			side_effect=lambda *args, **kwargs: calls.append((args, kwargs)) or [self._row()],
+			create=True,
+		):
 			result = self.module._export_ready_questions({})
 
 		self.assertEqual(len(result), 1)
@@ -73,14 +78,60 @@ class TestFrappeLmsQuestionExport(unittest.TestCase):
 			self._row(name="PENDING", trivia_answer_key_pending=1),
 			self._row(name="DRAFT", trivia_status="Draft"),
 		]
-		with patch.object(frappe, "get_list", return_value=rows, create=True):
+		with patch.object(frappe, "get_all", return_value=rows, create=True):
 			self.assertEqual(self.module._export_ready_questions({}), [])
 
-	def test_returns_nothing_when_permission_aware_listing_is_unavailable(self):
+	def test_exports_lesson_body_and_duration_into_course_module(self):
 		frappe = self.module.frappe
-		if hasattr(frappe, "get_list"):
-			delattr(frappe, "get_list")
-		self.assertEqual(self.module._export_ready_questions({}), [])
+		settings = types.SimpleNamespace(only_published=1)
+		course = types.SimpleNamespace(
+			name="COURSE-1",
+			title="Curso teste",
+			category="TRIVIA",
+			short_introduction="Resumo do curso",
+			description="Descrição do curso",
+			chapters=[types.SimpleNamespace(idx=1, chapter="CHAPTER-1")],
+		)
+		chapter = types.SimpleNamespace(
+			title="Direito",
+			lessons=[types.SimpleNamespace(idx=1, lesson="LESSON-1")],
+		)
+		lesson = types.SimpleNamespace(
+			name="LESSON-1",
+			title="Aula com conteúdo",
+			quiz_id=None,
+			youtube=None,
+			body="<p>Conteúdo oficial.</p>",
+			content=None,
+			durationMinutes=42,
+		)
+
+		def get_all(doctype, **kwargs):
+			if doctype == "LMS Course":
+				return [types.SimpleNamespace(name="COURSE-1")]
+			if doctype == "LMS Question":
+				return []
+			return []
+
+		def get_doc(doctype, name):
+			return {"LMS Course": course, "Course Chapter": chapter, "Course Lesson": lesson}[doctype]
+
+		with patch.object(frappe, "get_single", return_value=settings, create=True), \
+			patch.object(frappe, "get_all", side_effect=get_all, create=True), \
+			patch.object(frappe, "get_doc", side_effect=get_doc, create=True):
+			payload = self.module.build_lms_payload(max_courses=10, max_questions=0, include_materials=False)
+
+		module = payload["tracks"][0]["modules"][0]
+		self.assertEqual(module["content"], "<p>Conteúdo oficial.</p>")
+		self.assertEqual(module["durationMinutes"], 42)
+		self.assertEqual(module["sourceId"], "LESSON-1")
+
+	def test_raises_when_export_listing_is_unavailable(self):
+		frappe = self.module.frappe
+		if hasattr(frappe, "get_all"):
+			delattr(frappe, "get_all")
+		with self.assertRaises(AttributeError):
+			self.module._export_ready_questions({})
 
 
 if __name__ == "__main__":
