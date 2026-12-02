@@ -110,11 +110,16 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		"trivia_ai_difficulty_stars",
 		"trivia_general_explanation",
 		"trivia_source_license",
+		"trivia_status",
+		"trivia_deprecated",
+		"trivia_answer_key_pending",
 	]
-	for idx in range(1, 6):
+	for idx in range(1, 11):
 		fields.extend([f"option_{idx}", f"is_correct_{idx}", f"explanation_{idx}"])
 	try:
-		rows = frappe.get_all(
+		# get_list applies the current user's DocType and row-level permissions;
+		# get_all would bypass those checks and could leak restricted questions.
+		rows = frappe.get_list(
 			"LMS Question",
 			filters={
 				"type": "Choices",
@@ -131,25 +136,32 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 
 	exported: list[dict[str, Any]] = []
 	for row in rows:
-		# Public catalog must never export a question without recorded rights metadata.
-		if not str(row.get("trivia_source_license") or "").strip():
+		# Re-check readiness after querying: some Frappe versions or test doubles
+		# may not apply all filters consistently. Rights metadata is mandatory.
+		if (
+			row.get("trivia_status") != "Ready"
+			or int(row.get("trivia_deprecated") or 0) != 0
+			or int(row.get("trivia_answer_key_pending") or 0) != 0
+			or not str(row.get("trivia_source_license") or "").strip()
+		):
 			continue
 		prompt = _clean_plain_text(row.get("question"))
 		if not prompt:
 			continue
 		options: list[str] = []
-		answer_index: int | None = None
+		correct_answer_indices: list[int] = []
 		correct_explanation = ""
-		for idx in range(1, 6):
+		for idx in range(1, 11):
 			opt_text = _clean_plain_text(row.get(f"option_{idx}"))
 			if not opt_text:
 				continue
 			current_pos = len(options)
 			options.append(opt_text)
-			if int(row.get(f"is_correct_{idx}") or 0) and answer_index is None:
-				answer_index = current_pos
-				correct_explanation = _clean_plain_text(row.get(f"explanation_{idx}"))
-		if len(options) < 2 or answer_index is None:
+			if int(row.get(f"is_correct_{idx}") or 0):
+				correct_answer_indices.append(current_pos)
+				if not correct_explanation:
+					correct_explanation = _clean_plain_text(row.get(f"explanation_{idx}"))
+		if len(options) < 2 or not correct_answer_indices:
 			continue
 		subject = str(row.get("trivia_materia") or "").strip() or "Conhecimentos gerais"
 		subjects[subject] = {"name": subject}
@@ -172,7 +184,9 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 				"difficulty": difficulty,
 				"prompt": prompt,
 				"options": options,
-				"answerIndex": answer_index,
+				# Keep legacy single-answer behavior; new consumers can handle every key.
+				"answerIndex": correct_answer_indices[0],
+				"correctAnswerIndices": correct_answer_indices,
 				"explanation": explanation,
 				"license": str(row.get("trivia_source_license") or "").strip(),
 				"source": "frappe-lms",
