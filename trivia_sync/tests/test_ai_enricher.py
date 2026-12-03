@@ -1027,6 +1027,63 @@ Linha 2",
 			)
 			self.assertTrue(result["ok"])
 
+	def test_enqueue_question_full_analysis_uses_consecutive_jobs(self):
+		enqueued = []
+
+		def fake_enqueue(method, **kwargs):
+			enqueued.append((method, kwargs))
+			return types.SimpleNamespace(id=f"job-{len(enqueued)}")
+
+		settings = types.SimpleNamespace(ai_enabled=1)
+		doc = types.SimpleNamespace(
+			name="Q-SEQ-1",
+			question="<p>Enunciado</p>",
+			option_1="A",
+			option_2="B",
+			is_correct_1=1,
+			is_correct_2=0,
+			trivia_answer_key_pending=0,
+			save=lambda **kw: None,
+		)
+		doc.set = lambda k, v: setattr(doc, k, v)
+		fake_adapter = types.SimpleNamespace(
+			enrich_full=lambda p: {
+				"difficulty_stars": 3,
+				"difficulty_label": "Intermediária",
+				"reason": "Ok",
+				"learning_objective": "Objetivo",
+				"topics": ["Tema"],
+				"general_explanation": "Explicação",
+				"suggested_materia": "Direito",
+				"suggested_assunto": "Tema",
+				"friendly_title": "Título amigável da questão",
+				"formatted_options": {"A": "A", "B": "B"},
+				"is_deprecated": False,
+				"is_specific_only": False,
+				"option_explanations": {"A": "Correta", "B": "Errada"},
+				"evidence_limitations": "",
+				"model": "test-model",
+			}
+		)
+		with patch.object(self.module.frappe, "enqueue", side_effect=fake_enqueue, create=True), patch.object(
+			self.module.frappe, "get_single", return_value=settings
+		), patch.object(
+			self.module.frappe, "get_doc", return_value=doc
+		), patch.object(
+			self.module, "get_ai_adapter", return_value=fake_adapter
+		), patch.object(
+			self.module, "_safe_apply_ai_topics", return_value={}
+		):
+			queued = self.module.enqueue_question_full_analysis("Q-SEQ-1")
+			self.assertEqual(queued["status"], "queued")
+			self.assertEqual(queued["mode"], "consecutive_jobs")
+			self.assertEqual(enqueued[0][0], "trivia_sync.integrations.ai_enricher.enrich_question_core_stage")
+			self.assertTrue(enqueued[0][1]["chain_knowledge"])
+
+			self.module.enrich_question_core_stage("Q-SEQ-1", chain_knowledge=True)
+			self.assertEqual(len(enqueued), 2)
+			self.assertEqual(enqueued[1][0], "trivia_sync.integrations.ai_enricher.enrich_question_knowledge_stage")
+
 
 if __name__ == "__main__":
 	unittest.main()

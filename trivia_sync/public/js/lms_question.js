@@ -415,6 +415,7 @@
 		if (!frm.is_new()) {
 			tools.append(
 				`<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-cockpit="enrich-all" title="${escapeAttr(__("Executa dificuldade, tópicos, explicações, comentário e conhecimento com a Athena"))}">${ICONS.athenaOwl}<span>${__("Athena · Analisar tudo")}</span></button>`
+				+ `<span class="small text-muted ml-2" data-athena-live-status style="display:none;"></span>`
 			);
 			tools.append(
 				`<button type="button" class="btn btn-default btn-sm trivia-icon-btn" data-cockpit="review-debate" title="${escapeAttr(__("Contestar gabarito ou explicações em debate com a Athena"))}">${ICONS.debate}<span>${__("Réplica")}</span></button>`
@@ -479,13 +480,99 @@
 			});
 		}
 
-		tools.find('[data-cockpit="enrich-all"]').on("click", () => {
+		const enrichAllBtn = tools.find('[data-cockpit="enrich-all"]');
+		const liveStatusEl = tools.find('[data-athena-live-status]');
+		const applyLiveState = (state) => {
+			if (!state || state.question_name !== d.name || state.status === "idle") return;
+			if (state.status === "queued" || state.status === "running") {
+				enrichAllBtn.prop("disabled", true);
+				liveStatusEl.text(state.message || __("Athena analisando em segundo plano...")).show();
+				if (state.reload && frm._athenaLastStage !== state.stage) {
+					frm._athenaLastStage = state.stage;
+					frm.reload_doc();
+				}
+				return;
+			}
+			if (frm._athenaPollTimer) {
+				clearInterval(frm._athenaPollTimer);
+				frm._athenaPollTimer = null;
+			}
+			enrichAllBtn.prop("disabled", false);
+			liveStatusEl.hide().text("");
+			if (state.status === "done") {
+				if (state.explanations_skipped_pending_key) {
+					frappe.show_alert({
+						message: __("Dificuldade, tópicos e conhecimento atualizados pela Athena. Explicações por alternativa foram puladas porque o gabarito está pendente."),
+						indicator: "orange",
+					});
+				} else if (state.evidence_limitations) {
+					frappe.show_alert({ message: safe(state.evidence_limitations), indicator: "orange" });
+				} else {
+					frappe.show_alert({ message: state.message || __("Análise completa da Athena concluída."), indicator: "green" });
+				}
+				frm.reload_doc();
+			} else if (state.status === "error") {
+				frappe.show_alert({
+					message: safe(state.message || state.error || __("Erro na análise da Athena.")),
+					indicator: "red",
+				});
+			}
+		};
+
+		if (!frm._athenaRealtimeBound) {
+			frm._athenaRealtimeBound = true;
+			frappe.realtime.on("trivia_athena_progress", (state) => {
+				if (frm.doc?.name && state?.question_name === frm.doc.name) {
+					applyLiveState(state);
+				}
+			});
+		}
+
+		const startAthenaPolling = () => {
+			if (frm._athenaPollTimer) clearInterval(frm._athenaPollTimer);
+			frm._athenaPollTimer = setInterval(() => {
+				if (!frm.doc?.name || frm.doc.name !== d.name) {
+					clearInterval(frm._athenaPollTimer);
+					frm._athenaPollTimer = null;
+					return;
+				}
+				frappe.call({
+					method: "trivia_sync.api.question_athena_status",
+					args: { question_name: d.name },
+					silent: true,
+				}).then(({ message }) => applyLiveState(message));
+			}, 3000);
+		};
+
+		frappe.call({
+			method: "trivia_sync.api.question_athena_status",
+			args: { question_name: d.name },
+			silent: true,
+		}).then(({ message }) => {
+			if (message && (message.status === "queued" || message.status === "running")) {
+				applyLiveState(message);
+				startAthenaPolling();
+			}
+		});
+
+		enrichAllBtn.on("click", () => {
+			frm._athenaLastStage = 0;
+			enrichAllBtn.prop("disabled", true);
+			liveStatusEl.text(__("Athena · Etapa 1/2 enfileirada...")).show();
 			frappe.call({
 				method: "trivia_sync.api.enrich_question_all",
 				args: { question_name: d.name },
-				freeze: true,
-				freeze_message: __("Athena está analisando a questão..."),
 			}).then(({ message }) => {
+				if (message?.status === "queued") {
+					frappe.show_alert({
+						message: __("Athena iniciou a análise em etapas consecutivas (1/2 e 2/2). Você pode continuar trabalhando."),
+						indicator: "blue",
+					});
+					startAthenaPolling();
+					return;
+				}
+				enrichAllBtn.prop("disabled", false);
+				liveStatusEl.hide().text("");
 				if (message?.explanations_skipped_pending_key) {
 					frappe.show_alert({
 						message: __("Dificuldade, tópicos e conhecimento atualizados pela Athena. Explicações por alternativa foram puladas porque o gabarito está pendente."),
@@ -497,6 +584,9 @@
 					frappe.show_alert({ message: __("Análise completa da Athena concluída."), indicator: "green" });
 				}
 				frm.reload_doc();
+			}).catch(() => {
+				enrichAllBtn.prop("disabled", false);
+				liveStatusEl.hide().text("");
 			});
 		});
 		tools.find('[data-cockpit="review-debate"]').on("click", () => {

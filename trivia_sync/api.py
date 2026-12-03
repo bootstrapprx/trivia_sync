@@ -9,10 +9,12 @@ from trivia_sync.integrations.ai_enricher import (
 	apply_question_ai_review as apply_lms_question_ai_review,
 	codex_login_status as fetch_codex_login_status,
 	draft_question_option_explanations as generate_option_explanations_draft,
+	enqueue_question_full_analysis,
 	enrich_questions_batch,
 	enrich_question_full as enrich_single_question_all,
 	enrich_single_question_difficulty,
 	extract_question_knowledge as extract_knowledge_for_question,
+	get_question_analysis_status,
 	get_question_deep_dive as fetch_question_deep_dive,
 	list_omniroute_models,
 	review_question_with_feedback as review_lms_question_with_feedback,
@@ -540,8 +542,15 @@ def enrich_question_difficulty(question_name):
 
 
 @frappe.whitelist()
-def enrich_question_all(question_name):
+def enrich_question_all(question_name, run_async=1):
+	if cint(run_async):
+		return enqueue_question_full_analysis(question_name)
 	return enrich_single_question_all(question_name)
+
+
+@frappe.whitelist()
+def question_athena_status(question_name):
+	return get_question_analysis_status(question_name)
 
 
 @frappe.whitelist()

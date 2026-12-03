@@ -1665,6 +1665,212 @@ def enrich_question_full(question_name: str):
 	}
 
 
+def _athena_progress_key(question_name: str) -> str:
+	return f"trivia:athena_progress:{question_name}"
+
+
+def _publish_athena_progress(question_name: str, payload: dict[str, Any]) -> None:
+	state = {"question_name": question_name, **payload}
+	try:
+		frappe.cache().set_value(_athena_progress_key(question_name), state, expires_in_sec=3600)
+	except Exception:
+		pass
+	try:
+		frappe.publish_realtime("trivia_athena_progress", state)
+	except Exception:
+		pass
+
+
+def get_question_analysis_status(question_name: str) -> dict[str, Any]:
+	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
+	try:
+		state = frappe.cache().get_value(_athena_progress_key(question_name))
+		if isinstance(state, dict):
+			return state
+	except Exception:
+		pass
+	return {"question_name": question_name, "status": "idle", "stage": 0, "total_stages": 2}
+
+
+def enrich_question_core_stage(question_name: str, chain_knowledge: bool = False) -> dict[str, Any]:
+	"""Stage 1 of consecutive Athena analysis: difficulty, topics, scope, formatting, explanations."""
+	_publish_athena_progress(
+		question_name,
+		{
+			"status": "running",
+			"stage": 1,
+			"total_stages": 2,
+			"message": "Etapa 1/2 · Analisando enunciado, dificuldade, escopo e explicações...",
+		},
+	)
+	try:
+		settings = frappe.get_single("Trivia Sync Settings")
+		if not settings.ai_enabled:
+			raise AIEnrichmentError("Enable AI enrichment in settings before enriching questions.")
+		doc = frappe.get_doc("LMS Question", question_name)
+		payload = _question_payload(doc)
+		pending_key = bool(payload.get("answer_key_pending"))
+		try:
+			from trivia_sync.integrations.reconciliation import candidate_syllabus_topics
+
+			payload["syllabus_candidates"] = [
+				{"name": row.get("name"), "titulo": row.get("titulo")}
+				for row in candidate_syllabus_topics(concurso_cargo=getattr(doc, "trivia_concurso_cargo", None), limit=60)
+			]
+		except Exception:
+			payload["syllabus_candidates"] = []
+
+		adapter = get_ai_adapter(settings)
+		if pending_key:
+			data = adapter.enrich(payload)
+			_apply_difficulty_fields(doc, data)
+			_apply_presentation_fields(doc, data)
+			applied = _safe_apply_ai_topics(doc, topics=data.get("topics") or [])
+		else:
+			data = adapter.enrich_full(payload)
+			applied = _apply_full_enrichment(doc, data)
+		_refresh_question_html(doc)
+		doc.save(ignore_permissions=True)
+
+		if chain_knowledge:
+			_publish_athena_progress(
+				question_name,
+				{
+					"status": "running",
+					"stage": 2,
+					"total_stages": 2,
+					"reload": True,
+					"explanations_skipped_pending_key": pending_key,
+					"evidence_limitations": data.get("evidence_limitations") or "",
+					"message": "Etapa 2/2 · Extraindo e vinculando páginas de conhecimento...",
+				},
+			)
+			frappe.enqueue(
+				"trivia_sync.integrations.ai_enricher.enrich_question_knowledge_stage",
+				queue="long",
+				timeout=600,
+				question_name=question_name,
+				context={
+					"learning_objective": data.get("learning_objective"),
+					"topics": data.get("topics"),
+					"evidence_limitations": data.get("evidence_limitations"),
+					"explanations_skipped_pending_key": pending_key,
+				},
+			)
+		else:
+			_publish_athena_progress(
+				question_name,
+				{
+					"status": "done",
+					"stage": 1,
+					"total_stages": 1,
+					"reload": True,
+					"message": "Análise da questão concluída pela Athena.",
+				},
+			)
+		return {"name": doc.name, "stage": 1, "chained": chain_knowledge, **applied}
+	except Exception as exc:
+		frappe.log_error(frappe.get_traceback(), f"Trivia Sync · Athena Stage 1 · {question_name}")
+		_publish_athena_progress(
+			question_name,
+			{
+				"status": "error",
+				"stage": 1,
+				"total_stages": 2,
+				"error": str(exc),
+				"message": f"Erro na Etapa 1/2 da Athena: {exc}",
+			},
+		)
+		raise
+
+
+def enrich_question_knowledge_stage(question_name: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+	"""Stage 2 of consecutive Athena analysis: extract and link knowledge pages."""
+	_publish_athena_progress(
+		question_name,
+		{
+			"status": "running",
+			"stage": 2,
+			"total_stages": 2,
+			"message": "Etapa 2/2 · Extraindo e vinculando páginas de conhecimento...",
+		},
+	)
+	try:
+		settings = frappe.get_single("Trivia Sync Settings")
+		if not settings.ai_enabled:
+			raise AIEnrichmentError("Enable AI enrichment in settings before enriching questions.")
+		doc = frappe.get_doc("LMS Question", question_name)
+		payload = _question_payload(doc)
+		ctx = context or {}
+		adapter = get_ai_adapter(settings)
+		from trivia_sync.integrations.knowledge import link_knowledge_concepts
+
+		extracted = adapter.extract_knowledge_concepts({**payload, **ctx})
+		knowledge_summary = link_knowledge_concepts(doc, extracted["concepts"], ai_model=extracted["model"])
+		knowledge_limitations = extracted.get("limitations", "")
+		_refresh_question_html(doc)
+		doc.save(ignore_permissions=True)
+		_publish_athena_progress(
+			question_name,
+			{
+				"status": "done",
+				"stage": 2,
+				"total_stages": 2,
+				"reload": True,
+				"explanations_skipped_pending_key": bool(ctx.get("explanations_skipped_pending_key")),
+				"evidence_limitations": ctx.get("evidence_limitations") or knowledge_limitations,
+				"message": "Análise completa da Athena concluída.",
+				**knowledge_summary,
+			},
+		)
+		return {"name": doc.name, "stage": 2, "model": extracted["model"], **knowledge_summary}
+	except Exception as exc:
+		frappe.log_error(frappe.get_traceback(), f"Trivia Sync · Athena Stage 2 · {question_name}")
+		_publish_athena_progress(
+			question_name,
+			{
+				"status": "error",
+				"stage": 2,
+				"total_stages": 2,
+				"error": str(exc),
+				"message": f"Erro na Etapa 2/2 (Conhecimento): {exc}",
+			},
+		)
+		raise
+
+
+def enqueue_question_full_analysis(question_name: str) -> dict[str, Any]:
+	"""Default non-blocking consecutive-jobs entrypoint for 'Athena · Analisar tudo'."""
+	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
+	settings = frappe.get_single("Trivia Sync Settings")
+	if not settings.ai_enabled:
+		frappe.throw("Enable AI enrichment in settings before enriching questions.")
+	_publish_athena_progress(
+		question_name,
+		{
+			"status": "queued",
+			"stage": 1,
+			"total_stages": 2,
+			"message": "Athena · Etapa 1/2 enfileirada...",
+		},
+	)
+	job = frappe.enqueue(
+		"trivia_sync.integrations.ai_enricher.enrich_question_core_stage",
+		queue="long",
+		timeout=600,
+		question_name=question_name,
+		chain_knowledge=True,
+	)
+	return {
+		"status": "queued",
+		"mode": "consecutive_jobs",
+		"stage": 1,
+		"total_stages": 2,
+		"question_name": question_name,
+		"job_id": getattr(job, "id", None),
+	}
+
+
 def review_question_with_feedback(
 	question_name: str,
 	feedback: str,
