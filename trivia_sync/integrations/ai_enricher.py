@@ -918,7 +918,7 @@ class OmniRouteAdapter(_BaseAIAdapter):
 					f"{self.base_url}/chat/completions",
 					headers=_omniroute_headers(self.api_key),
 					json=body,
-					timeout=self.timeout,
+					timeout=(5, self.timeout),
 				)
 				if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
 					time.sleep(1.5 * (attempt + 1))
@@ -927,6 +927,8 @@ class OmniRouteAdapter(_BaseAIAdapter):
 				return response.json()
 			except requests.RequestException as exc:
 				last_exc = exc
+				if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+					raise
 				if attempt < 2 and _is_transient_provider_error(exc):
 					time.sleep(1.5 * (attempt + 1))
 					continue
@@ -943,7 +945,12 @@ class OmniRouteAdapter(_BaseAIAdapter):
 		try:
 			payload = self._post_chat(body)
 		except requests.RequestException as exc:
-			if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+			if isinstance(exc, requests.Timeout):
+				raise AIEnrichmentError(
+					f"O OmniRoute demorou mais de {self.timeout}s para responder usando o modelo '{self.model}'. "
+					"Escolha um modelo mais rápido no OmniRoute ou reduza o escopo da solicitação."
+				) from exc
+			if isinstance(exc, requests.ConnectionError):
 				raise AIEnrichmentError(
 					f"Não foi possível conectar ao OmniRoute em {self.base_url}. "
 					"Verifique se o serviço OmniRoute está ativo na porta 20128 (se o Frappe rodar em container Docker, use o IP do host ou http://host.docker.internal:20128/v1)."
