@@ -345,6 +345,8 @@ def build_lms_quiz(
 	append_existing=0,
 	marks=None,
 	include_deprecated=0,
+	include_specific=0,
+	orgao=None,
 ):
 	return build_lms_quiz_from_bank(
 		quiz_name=quiz_name,
@@ -358,6 +360,8 @@ def build_lms_quiz(
 		append_existing=bool(cint(append_existing)),
 		marks=marks,
 		include_deprecated=bool(cint(include_deprecated)),
+		include_specific=bool(cint(include_specific)),
+		orgao=orgao or None,
 	)
 
 

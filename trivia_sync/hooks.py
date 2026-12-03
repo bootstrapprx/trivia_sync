@@ -41,6 +41,7 @@ fixtures = [
 					"LMS Question-trivia_col_break_1",
 					"LMS Question-trivia_banca",
 					"LMS Question-trivia_orgao",
+					"LMS Question-trivia_specific_only",
 					"LMS Question-trivia_cargo",
 					"LMS Question-trivia_ano",
 					"LMS Question-trivia_materia",

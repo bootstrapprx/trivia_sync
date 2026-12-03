@@ -13,6 +13,8 @@ def build_lms_quiz_from_bank(
 	append_existing: bool = False,
 	marks: int | None = None,
 	include_deprecated: bool = False,
+	include_specific: bool = False,
+	orgao: str | None = None,
 ) -> dict:
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
 	requested = max(1, min(int(count or 10), 200))
@@ -24,6 +26,10 @@ def build_lms_quiz_from_bank(
 		filters["trivia_status"] = "Ready"
 	if not include_deprecated:
 		filters["trivia_deprecated"] = ["!=", 1]
+	if orgao:
+		filters["trivia_orgao"] = ["like", f"%{orgao}%"]
+	elif not include_specific:
+		filters["trivia_specific_only"] = ["!=", 1]
 	if subject:
 		if frappe.db.exists("Trivia Subject", subject):
 			filters["trivia_subject_link"] = subject

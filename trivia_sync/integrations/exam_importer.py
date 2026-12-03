@@ -474,6 +474,7 @@ def parse_exam_payload(raw_payload, answer_key=None) -> dict:
 				"enunciado": enunciado,
 				"alternativas": ordered_alts,
 				"comentario": str(item.get("comentario") or item.get("explanation") or "").strip(),
+				"specific_only": bool(item.get("specific_only") or item.get("especifica") or prova.get("especifica")),
 			}
 		)
 
@@ -640,6 +641,7 @@ def import_ready_exam(
 			doc.trivia_texto_apoio = texto_name
 			doc.trivia_banca = prova["banca"]
 			doc.trivia_orgao = prova["orgao"]
+			doc.trivia_specific_only = 1 if q.get("specific_only") else 0
 			doc.trivia_cargo = prova["especialidade"]
 			doc.trivia_ano = prova["ano"]
 			doc.trivia_materia = q["disciplina"]

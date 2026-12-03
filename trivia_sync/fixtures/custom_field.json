@@ -181,12 +181,25 @@
   },
   {
     "doctype": "Custom Field",
+    "name": "LMS Question-trivia_specific_only",
+    "dt": "LMS Question",
+    "fieldname": "trivia_specific_only",
+    "label": "Específica de órgão / curso",
+    "fieldtype": "Check",
+    "default": "0",
+    "description": "Exclusiva para treinamentos e simulados de órgãos específicos; não entra no roll geral de questões e aleatórias.",
+    "insert_after": "trivia_orgao",
+    "in_standard_filter": 1,
+    "module": "Trivia Sync"
+  },
+  {
+    "doctype": "Custom Field",
     "name": "LMS Question-trivia_cargo",
     "dt": "LMS Question",
     "fieldname": "trivia_cargo",
     "label": "Position",
     "fieldtype": "Data",
-    "insert_after": "trivia_orgao",
+    "insert_after": "trivia_specific_only",
     "in_standard_filter": 1,
     "module": "Trivia Sync"
   },

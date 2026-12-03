@@ -124,6 +124,8 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		"trivia_status",
 		"trivia_deprecated",
 		"trivia_answer_key_pending",
+		"trivia_orgao",
+		"trivia_specific_only",
 	]
 	for idx in range(1, 11):
 		fields.extend([f"option_{idx}", f"is_correct_{idx}", f"explanation_{idx}"])
@@ -202,6 +204,8 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 				"answerIndex": correct_answer_indices[0],
 				"correctAnswerIndices": correct_answer_indices,
 				"explanation": explanation,
+				"isSpecific": bool(int(row.get("trivia_specific_only") or 0)),
+				"organization": str(row.get("trivia_orgao") or "").strip(),
 				"license": str(row.get("trivia_source_license") or "").strip(),
 				"source": "frappe-lms",
 				"sourceId": str(row.get("name")),
