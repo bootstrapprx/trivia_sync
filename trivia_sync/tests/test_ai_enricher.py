@@ -976,6 +976,17 @@ Linha 2",
 		self.assertEqual(doc_existing_org.trivia_specific_only, 1)
 		self.assertEqual(doc_existing_org.trivia_orgao, "TCU")
 
+	def test_transient_503_detection_and_retry(self):
+		class ServiceUnavailableError(Exception):
+			status_code = 503
+
+		self.assertTrue(
+			self.module._is_transient_provider_error(ServiceUnavailableError("high demand"))
+		)
+		self.assertFalse(
+			self.module._is_transient_provider_error(ValueError("bad schema"))
+		)
+
 
 if __name__ == "__main__":
 	unittest.main()

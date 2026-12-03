@@ -77,6 +77,22 @@ def _is_provider_rate_limit(error: BaseException | None) -> bool:
 	return False
 
 
+def _is_transient_provider_error(error: BaseException | None) -> bool:
+	transient_codes = {429, 500, 502, 503, 504}
+	while error is not None:
+		status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+		if status in transient_codes:
+			return True
+		name = type(error).__name__
+		message = str(error)
+		if name in {"ServiceUnavailableError", "RateLimitError", "APIConnectionError", "Timeout"}:
+			return True
+		if "503" in message or "UNAVAILABLE" in message or "high demand" in message.lower():
+			return True
+		error = error.__cause__
+	return False
+
+
 SCHEMA = {
 	"type": "object",
 	"additionalProperties": False,
@@ -896,7 +912,17 @@ class FlowAdapter(_BaseAIAdapter):
 			kwargs["api_base"] = self.api_base
 		if response_format:
 			kwargs["response_format"] = response_format
-		return litellm.completion(**kwargs)
+		last_exc: Exception | None = None
+		for attempt in range(3):
+			try:
+				return litellm.completion(**kwargs)
+			except Exception as exc:
+				last_exc = exc
+				if attempt < 2 and _is_transient_provider_error(exc) and not _is_provider_rate_limit(exc):
+					time.sleep(1.5 * (attempt + 1))
+					continue
+				raise
+		raise last_exc  # pragma: no cover
 
 	def _chat_json(self, messages: list[dict[str, str]], schema_name: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
 		schema_format = {"type": "json_schema", "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
@@ -905,6 +931,10 @@ class FlowAdapter(_BaseAIAdapter):
 		except Exception as exc:
 			if _is_provider_rate_limit(exc):
 				raise
+			if _is_transient_provider_error(exc):
+				raise AIEnrichmentError(
+					"O modelo de IA está temporariamente indisponível por alta demanda (503). Tente novamente em alguns instantes."
+				) from exc
 			fallback_messages = [
 				*messages,
 				{
