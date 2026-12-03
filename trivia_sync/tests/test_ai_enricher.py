@@ -1084,6 +1084,36 @@ Linha 2",
 			self.assertEqual(len(enqueued), 2)
 			self.assertEqual(enqueued[1][0], "trivia_sync.integrations.ai_enricher.enrich_question_knowledge_stage")
 
+	def test_codex_binary_resolves_app_node_modules_and_persistent_codex_home(self):
+		from pathlib import Path
+		import tempfile
+		with tempfile.TemporaryDirectory() as tmp:
+			app_root = Path(tmp) / "trivia_sync"
+			bin_path = app_root / "node_modules" / ".bin" / "codex"
+			bin_path.parent.mkdir(parents=True)
+			bin_path.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+			bin_path.chmod(0o755)
+
+			site_codex = Path(tmp) / "sites" / "test.local" / "private" / "codex"
+			fake_home = Path(tmp) / "empty_home"
+			fake_home.mkdir()
+
+			clean_env = {k: v for k, v in self.module.os.environ.items() if k != "CODEX_HOME"}
+			with patch.dict(self.module.os.environ, clean_env, clear=True), patch.object(
+				self.module, "_trivia_app_root", return_value=app_root
+			), patch.object(
+				self.module.shutil, "which", return_value=None
+			), patch.object(
+				self.module.Path, "home", return_value=fake_home
+			), patch.object(
+				self.module.frappe, "get_site_path", return_value=str(site_codex), create=True
+			):
+				resolved = self.module._resolve_codex_binary()
+				self.assertEqual(resolved, str(bin_path))
+				env = self.module._codex_env(resolved)
+				self.assertEqual(env.get("CODEX_HOME"), str(site_codex))
+				self.assertTrue(site_codex.is_dir())
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -10,6 +10,7 @@ from trivia_sync.integrations.ai_enricher import (
 	codex_login_status as fetch_codex_login_status,
 	draft_question_option_explanations as generate_option_explanations_draft,
 	enqueue_question_full_analysis,
+	ensure_codex_cli_installed,
 	enrich_questions_batch,
 	enrich_question_full as enrich_single_question_all,
 	enrich_single_question_difficulty,
@@ -573,6 +574,12 @@ def ai_status():
 def omniroute_models():
 	_admin()
 	return list_omniroute_models()
+
+
+@frappe.whitelist()
+def install_codex_cli():
+	_admin()
+	return ensure_codex_cli_installed(force=False)
 
 
 @frappe.whitelist()

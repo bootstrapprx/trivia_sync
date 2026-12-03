@@ -1091,6 +1091,10 @@ def _strip_ansi(text: str) -> str:
 	return _ANSI_RE.sub("", str(text or ""))
 
 
+def _trivia_app_root() -> Path:
+	return Path(__file__).resolve().parents[2]
+
+
 def _resolve_codex_binary(settings_doc=None) -> str:
 	configured = str(getattr(settings_doc, "ai_codex_binary", None) or "").strip() if settings_doc else ""
 	if configured:
@@ -1102,8 +1106,12 @@ def _resolve_codex_binary(settings_doc=None) -> str:
 	if found:
 		return found
 
+	app_root = _trivia_app_root()
 	home = Path.home()
-	candidates: list[Path] = []
+	candidates: list[Path] = [
+		app_root / "node_modules" / ".bin" / "codex",
+		Path.cwd() / "node_modules" / ".bin" / "codex",
+	]
 	nvm_root = home / ".nvm" / "versions" / "node"
 	if nvm_root.is_dir():
 		candidates.extend(sorted(nvm_root.glob("*/bin/codex"), reverse=True))
@@ -1117,8 +1125,22 @@ def _resolve_codex_binary(settings_doc=None) -> str:
 			return str(path)
 
 	raise AIEnrichmentError(
-		"Codex CLI não encontrado no servidor. Instale `@openai/codex` ou informe o caminho do binário em Trivia Sync Settings."
+		"Codex CLI não encontrado no servidor. Use Athena → Instalar / verificar Codex CLI ou execute `yarn install` em apps/trivia_sync."
 	)
+
+
+def _codex_home_dir() -> str | None:
+	if (Path.home() / ".codex" / "auth.json").is_file():
+		return None
+	get_site_path = getattr(frappe, "get_site_path", None)
+	if not callable(get_site_path):
+		return None
+	try:
+		site_codex = Path(get_site_path("private", "codex"))
+		site_codex.mkdir(parents=True, exist_ok=True)
+		return str(site_codex)
+	except Exception:
+		return None
 
 
 def _codex_env(binary_path: str) -> dict[str, str]:
@@ -1126,11 +1148,62 @@ def _codex_env(binary_path: str) -> dict[str, str]:
 	# Force OAuth session instead of accidentally billing an OpenAI API key in the environment
 	env.pop("OPENAI_API_KEY", None)
 	env.pop("CODEX_API_KEY", None)
+	if not env.get("CODEX_HOME"):
+		persistent_home = _codex_home_dir()
+		if persistent_home:
+			env["CODEX_HOME"] = persistent_home
 	bin_dir = str(Path(binary_path).parent)
 	current_path = env.get("PATH") or ""
 	if bin_dir and bin_dir not in current_path.split(os.pathsep):
 		env["PATH"] = f"{bin_dir}{os.pathsep}{current_path}" if current_path else bin_dir
 	return env
+
+
+def ensure_codex_cli_installed(force: bool = False) -> dict[str, Any]:
+	if not force:
+		try:
+			binary = _resolve_codex_binary()
+			return {"ok": True, "already_installed": True, "binary": binary}
+		except AIEnrichmentError:
+			pass
+
+	app_root = _trivia_app_root()
+	if not (app_root / "package.json").is_file():
+		return {"ok": False, "error": f"package.json não encontrado em {app_root}."}
+
+	yarn_bin = shutil.which("yarn")
+	npm_bin = shutil.which("npm")
+	cmd = (
+		[yarn_bin, "install", "--non-interactive"]
+		if yarn_bin
+		else ([npm_bin, "install", "--no-audit", "--no-fund"] if npm_bin else None)
+	)
+	if not cmd:
+		return {"ok": False, "error": "Nem yarn nem npm estão disponíveis no container para instalar @openai/codex."}
+
+	try:
+		proc = subprocess.run(cmd, cwd=str(app_root), capture_output=True, text=True, timeout=180)
+	except Exception as exc:
+		return {"ok": False, "error": str(exc)}
+
+	if proc.returncode != 0:
+		err = _strip_ansi((proc.stderr or "") or (proc.stdout or "")).strip()
+		return {"ok": False, "error": err[:400] or f"Falha ao instalar @openai/codex (código {proc.returncode})."}
+
+	try:
+		binary = _resolve_codex_binary()
+		return {"ok": True, "already_installed": False, "binary": binary}
+	except AIEnrichmentError as exc:
+		return {"ok": False, "error": str(exc)}
+
+
+def ensure_codex_cli_after_migrate() -> None:
+	try:
+		res = ensure_codex_cli_installed(force=False)
+		if not res.get("ok") and hasattr(frappe, "logger"):
+			frappe.logger("trivia_sync").warning(f"Codex CLI auto-install skipped: {res.get('error')}")
+	except Exception:
+		pass
 
 
 def codex_login_status(settings_doc=None) -> dict[str, Any]:

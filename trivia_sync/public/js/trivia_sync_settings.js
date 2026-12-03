@@ -91,6 +91,24 @@ frappe.ui.form.on("Trivia Sync Settings", {
 				dialog.show();
 			});
 		}, "Athena");
+		frm.add_custom_button(__("Instalar / verificar Codex CLI"), () => {
+			frappe.call({
+				method: "trivia_sync.api.install_codex_cli",
+				freeze: true,
+				freeze_message: __("Verificando/instalando @openai/codex no container..."),
+			}).then(({ message }) => {
+				if (message?.ok) {
+					frappe.show_alert({
+						message: message.already_installed
+							? __("Codex CLI pronto: {0}", [message.binary])
+							: __("Codex CLI instalado com sucesso: {0}", [message.binary]),
+						indicator: "green",
+					});
+				} else {
+					frappe.msgprint(message?.error || __("Não foi possível instalar o Codex CLI."));
+				}
+			});
+		}, "Athena");
 		frm.add_custom_button(__("Conectar Codex (OAuth)"), () => {
 			frappe.call({
 				method: "trivia_sync.api.start_codex_oauth",
@@ -143,6 +161,24 @@ frappe.ui.form.on("Trivia Sync Settings", {
 					},
 				});
 				dialog.show();
+			});
+		}, "Athena");
+		frm.add_custom_button(__("Instalar / verificar Codex CLI"), () => {
+			frappe.call({
+				method: "trivia_sync.api.install_codex_cli",
+				freeze: true,
+				freeze_message: __("Verificando/instalando @openai/codex no container..."),
+			}).then(({ message }) => {
+				if (message?.ok) {
+					frappe.show_alert({
+						message: message.already_installed
+							? __("Codex CLI pronto: {0}", [message.binary])
+							: __("Codex CLI instalado com sucesso: {0}", [message.binary]),
+						indicator: "green",
+					});
+				} else {
+					frappe.msgprint(message?.error || __("Não foi possível instalar o Codex CLI."));
+				}
 			});
 		}, "Athena");
 		frm.add_custom_button(__("Analisar questões em lote"), () => {

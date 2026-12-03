@@ -95,11 +95,13 @@ fixtures = [
 
 after_install = [
 	"trivia_sync.whitelabel.ensure_whitelabel_on_migrate",
+	"trivia_sync.integrations.ai_enricher.ensure_codex_cli_after_migrate",
 ]
 
 after_migrate = [
 	"trivia_sync.patches.v0_6.migrate_to_lms_native.ensure_lms_native_clean",
 	"trivia_sync.whitelabel.ensure_whitelabel_on_migrate",
+	"trivia_sync.integrations.ai_enricher.ensure_codex_cli_after_migrate",
 ]
 
 boot_session = "trivia_sync.whitelabel.boot_session"

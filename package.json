@@ -1,0 +1,8 @@
+{
+  "name": "trivia_sync",
+  "private": true,
+  "description": "Trivia Sync Frappe app dependencies",
+  "dependencies": {
+    "@openai/codex": "latest"
+  }
+}
