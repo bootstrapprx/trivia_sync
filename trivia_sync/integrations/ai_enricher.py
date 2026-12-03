@@ -39,6 +39,7 @@ from trivia_sync.integrations.pedagogy import (
 )
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OMNIROUTE_URL = "http://127.0.0.1:20128/v1"
 DEFAULT_MODEL = "gpt-6-luna"
 DIFFICULTY_LABELS = {
 	1: "Muito fácil",
@@ -852,6 +853,120 @@ class OpenAICompatibleAdapter(_BaseAIAdapter):
 			raise AIEnrichmentError(f"AI adapter failed: {exc}") from exc
 
 
+def _omniroute_headers(api_key: str | None) -> dict[str, str]:
+	headers = {"Content-Type": "application/json", "Accept": "application/json"}
+	if api_key:
+		headers["Authorization"] = f"Bearer {api_key}"
+	return headers
+
+
+def list_omniroute_models(settings_doc=None) -> dict[str, Any]:
+	settings = settings_doc or frappe.get_single("Trivia Sync Settings")
+	base_url = (getattr(settings, "ai_omniroute_base_url", None) or DEFAULT_OMNIROUTE_URL).strip().rstrip("/")
+	api_key = ""
+	if getattr(settings, "ai_omniroute_api_key", None):
+		api_key = settings.get_password("ai_omniroute_api_key") if hasattr(settings, "get_password") else str(settings.ai_omniroute_api_key)
+	try:
+		response = requests.get(
+			f"{base_url}/models",
+			headers=_omniroute_headers(api_key),
+			timeout=5,
+		)
+		response.raise_for_status()
+		payload = response.json()
+		raw_models = payload.get("data") if isinstance(payload, dict) else []
+		models = [
+			str(item.get("id") or "").strip()
+			for item in (raw_models or [])
+			if isinstance(item, dict) and str(item.get("id") or "").strip()
+		]
+		return {"ok": True, "base_url": base_url, "models": models}
+	except Exception as exc:
+		return {"ok": False, "base_url": base_url, "models": [], "error": str(exc)}
+
+
+class OmniRouteAdapter(_BaseAIAdapter):
+	"""Adapter for a local or private OmniRoute router (default http://127.0.0.1:20128/v1)."""
+
+	def __init__(self, settings_doc=None):
+		self.settings = settings_doc or frappe.get_single("Trivia Sync Settings")
+		self.base_url = (getattr(self.settings, "ai_omniroute_base_url", None) or DEFAULT_OMNIROUTE_URL).strip().rstrip("/")
+		self.api_key = ""
+		if getattr(self.settings, "ai_omniroute_api_key", None):
+			self.api_key = (
+				self.settings.get_password("ai_omniroute_api_key")
+				if hasattr(self.settings, "get_password")
+				else str(self.settings.ai_omniroute_api_key)
+			)
+		self.timeout = max(15, int(getattr(self.settings, "ai_timeout", None) or 90))
+		configured_model = (getattr(self.settings, "ai_omniroute_model", None) or "").strip()
+		if configured_model:
+			self.model = configured_model
+		else:
+			discovered = list_omniroute_models(self.settings)
+			if not discovered["ok"] or not discovered["models"]:
+				raise AIEnrichmentError(
+					f"OmniRoute indisponível ou sem modelos em {self.base_url}: {discovered.get('error') or 'nenhum modelo encontrado'}."
+				)
+			self.model = discovered["models"][0]
+
+	def _post_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+		last_exc: Exception | None = None
+		for attempt in range(3):
+			try:
+				response = requests.post(
+					f"{self.base_url}/chat/completions",
+					headers=_omniroute_headers(self.api_key),
+					json=body,
+					timeout=self.timeout,
+				)
+				if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+					time.sleep(1.5 * (attempt + 1))
+					continue
+				response.raise_for_status()
+				return response.json()
+			except requests.RequestException as exc:
+				last_exc = exc
+				if attempt < 2 and _is_transient_provider_error(exc):
+					time.sleep(1.5 * (attempt + 1))
+					continue
+				raise
+		raise last_exc  # pragma: no cover
+
+	def _chat_json(self, messages: list[dict[str, str]], schema_name: str, schema: dict[str, Any], max_tokens: int) -> dict[str, Any]:
+		body: dict[str, Any] = {
+			"model": self.model,
+			"messages": messages,
+			"response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "strict": True, "schema": schema}},
+			"max_tokens": max_tokens,
+		}
+		try:
+			payload = self._post_chat(body)
+		except Exception as exc:
+			if _is_transient_provider_error(exc):
+				raise AIEnrichmentError(f"OmniRoute temporariamente indisponível ({self.base_url}): {exc}") from exc
+			fallback_body: dict[str, Any] = {
+				"model": self.model,
+				"messages": [
+					*messages,
+					{
+						"role": "user",
+						"content": f"Responda APENAS com um objeto JSON válido seguindo exatamente este schema:\n{json.dumps(schema, ensure_ascii=False)}",
+					},
+				],
+				"max_tokens": max_tokens,
+			}
+			try:
+				payload = self._post_chat(fallback_body)
+			except Exception as fallback_exc:
+				raise AIEnrichmentError(f"OmniRoute AI call failed ({self.base_url}): {fallback_exc}") from fallback_exc
+		try:
+			content = payload["choices"][0]["message"]["content"]
+			return _extract_json(content)
+		except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
+			raise AIEnrichmentError(f"OmniRoute returned invalid JSON: {exc}") from exc
+
+
 def resolve_flow_model_name(settings_doc=None) -> str:
 	settings = settings_doc or frappe.get_single("Trivia Sync Settings")
 	configured = (getattr(settings, "ai_flow_model", None) or "").strip()
@@ -1208,6 +1323,8 @@ def get_ai_adapter(settings_doc=None) -> _BaseAIAdapter:
 	backend = (getattr(settings, "ai_backend", None) or "").strip()
 	if backend == "Codex CLI (OAuth)":
 		return CodexCLIAdapter(settings)
+	if backend == "OmniRoute":
+		return OmniRouteAdapter(settings)
 	if backend == "Custom OpenAI-compatible":
 		return OpenAICompatibleAdapter(settings)
 	if backend == "Frappe Flow":
@@ -1223,7 +1340,13 @@ def test_ai_connection(settings_doc=None) -> dict[str, Any]:
 		adapter = get_ai_adapter(settings)
 		if isinstance(adapter, CodexCLIAdapter):
 			return codex_login_status(settings)
-		backend = "Frappe Flow" if isinstance(adapter, FlowAdapter) else "Custom OpenAI-compatible"
+		backend = (
+			"Frappe Flow"
+			if isinstance(adapter, FlowAdapter)
+			else "OmniRoute"
+			if isinstance(adapter, OmniRouteAdapter)
+			else "Custom OpenAI-compatible"
+		)
 		result = adapter._chat_json(
 			[{"role": "user", "content": 'Respond with JSON: {"ok": true}'}],
 			"ai_healthcheck",

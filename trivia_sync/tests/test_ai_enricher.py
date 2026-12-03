@@ -987,6 +987,46 @@ Linha 2",
 			self.module._is_transient_provider_error(ValueError("bad schema"))
 		)
 
+	def test_omniroute_adapter_discovers_models_and_runs_without_key(self):
+		settings = types.SimpleNamespace(
+			ai_backend="OmniRoute",
+			ai_omniroute_base_url="http://127.0.0.1:20128/v1",
+			ai_omniroute_api_key="",
+			ai_omniroute_model="",
+			ai_timeout=30,
+		)
+
+		def fake_get(url, headers=None, timeout=None):
+			self.assertEqual(url, "http://127.0.0.1:20128/v1/models")
+			self.assertNotIn("Authorization", headers or {})
+			return types.SimpleNamespace(
+				raise_for_status=lambda: None,
+				json=lambda: {"data": [{"id": "omni/gemini-flash"}, {"id": "omni/gpt-5"}]},
+			)
+
+		def fake_post(url, headers=None, json=None, timeout=None):
+			self.assertEqual(url, "http://127.0.0.1:20128/v1/chat/completions")
+			self.assertEqual(json["model"], "omni/gemini-flash")
+			return types.SimpleNamespace(
+				status_code=200,
+				raise_for_status=lambda: None,
+				json=lambda: {"choices": [{"message": {"content": '{"ok": true}'}}]},
+			)
+
+		with patch.object(self.module.requests, "get", side_effect=fake_get, create=True), patch.object(
+			self.module.requests, "post", side_effect=fake_post
+		):
+			adapter = self.module.get_ai_adapter(settings)
+			self.assertIsInstance(adapter, self.module.OmniRouteAdapter)
+			self.assertEqual(adapter.model, "omni/gemini-flash")
+			result = adapter._chat_json(
+				[{"role": "user", "content": "ping"}],
+				"ai_healthcheck",
+				{"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
+				64,
+			)
+			self.assertTrue(result["ok"])
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -55,6 +55,42 @@ frappe.ui.form.on("Trivia Sync Settings", {
 				);
 			});
 		}, "Athena");
+		frm.add_custom_button(__("Listar modelos OmniRoute (:20128)"), () => {
+			frappe.call({ method: "trivia_sync.api.omniroute_models" }).then(({ message }) => {
+				if (!message?.ok) {
+					frappe.msgprint(
+						`OmniRoute não detectado em <code>${frappe.utils.escape_html(message?.base_url || "http://127.0.0.1:20128/v1")}</code>.<br><small class="text-muted">${frappe.utils.escape_html(message?.error || "")}</small>`
+					);
+					return;
+				}
+				const models = message.models || [];
+				if (!models.length) {
+					frappe.msgprint(`OmniRoute ativo em <code>${frappe.utils.escape_html(message.base_url)}</code>, mas nenhum modelo foi retornado em <code>/v1/models</code>.`);
+					return;
+				}
+				const dialog = new frappe.ui.Dialog({
+					title: __("Modelos disponíveis no OmniRoute"),
+					fields: [
+						{
+							fieldname: "model",
+							fieldtype: "Select",
+							label: __("Selecione o modelo"),
+							options: models.join("\n"),
+							default: frm.doc.ai_omniroute_model || models[0],
+							reqd: 1,
+						},
+					],
+					primary_action_label: __("Usar este modelo"),
+					primary_action(values) {
+						frm.set_value("ai_backend", "OmniRoute");
+						frm.set_value("ai_omniroute_model", values.model);
+						dialog.hide();
+						frappe.show_alert({ message: __("Modelo OmniRoute selecionado: {0}", [values.model]), indicator: "green" });
+					},
+				});
+				dialog.show();
+			});
+		}, "Athena");
 		frm.add_custom_button(__("Conectar Codex (OAuth)"), () => {
 			frappe.call({
 				method: "trivia_sync.api.start_codex_oauth",

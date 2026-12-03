@@ -14,6 +14,7 @@ from trivia_sync.integrations.ai_enricher import (
 	enrich_single_question_difficulty,
 	extract_question_knowledge as extract_knowledge_for_question,
 	get_question_deep_dive as fetch_question_deep_dive,
+	list_omniroute_models,
 	review_question_with_feedback as review_lms_question_with_feedback,
 	start_codex_device_auth as initiate_codex_device_auth,
 	submit_student_reflection as evaluate_student_reflection,
@@ -557,6 +558,12 @@ def extract_question_knowledge(question_name):
 def ai_status():
 	_admin()
 	return test_ai_connection()
+
+
+@frappe.whitelist()
+def omniroute_models():
+	_admin()
+	return list_omniroute_models()
 
 
 @frappe.whitelist()
