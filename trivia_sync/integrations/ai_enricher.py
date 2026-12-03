@@ -942,7 +942,12 @@ class OmniRouteAdapter(_BaseAIAdapter):
 		}
 		try:
 			payload = self._post_chat(body)
-		except Exception as exc:
+		except requests.RequestException as exc:
+			if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+				raise AIEnrichmentError(
+					f"Não foi possível conectar ao OmniRoute em {self.base_url}. "
+					"Verifique se o serviço OmniRoute está ativo na porta 20128 (se o Frappe rodar em container Docker, use o IP do host ou http://host.docker.internal:20128/v1)."
+				) from exc
 			if _is_transient_provider_error(exc):
 				raise AIEnrichmentError(f"OmniRoute temporariamente indisponível ({self.base_url}): {exc}") from exc
 			fallback_body: dict[str, Any] = {
