@@ -318,8 +318,10 @@ def _build_option_explanations_messages(question: dict[str, Any]) -> tuple[list[
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
+					"orgao": question.get("orgao") or "",
 					"ano": question.get("ano"),
 					"depreciada": bool(question.get("deprecated")),
+					"especifica": bool(question.get("specific_only")),
 					"norma_revogada": question.get("deprecated_law") or "",
 					"substituida_por": question.get("replacement_law") or "",
 					"resumo_mudanca": question.get("deprecation_note") or "",
@@ -361,6 +363,9 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 		"deprecated_law": {"type": "string", "maxLength": 160},
 		"replacement_law": {"type": "string", "maxLength": 160},
 		"deprecation_note": {"type": "string", "maxLength": 500},
+		"is_specific_only": {"type": "boolean"},
+		"specific_orgao": {"type": "string", "maxLength": 160},
+		"specific_reason": {"type": "string", "maxLength": 300},
 		"option_explanations": {
 			"type": "object",
 			"additionalProperties": False,
@@ -385,6 +390,9 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 		"deprecated_law",
 		"replacement_law",
 		"deprecation_note",
+		"is_specific_only",
+		"specific_orgao",
+		"specific_reason",
 		"option_explanations",
 	]
 	if syllabus_candidates:
@@ -407,7 +415,8 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 				"5) Preserve a marcação histórica fornecida. Para propor nova depreciação ou dados novos sobre a mudança, informe em deprecation_evidence "
 				"um trecho literal do texto_apoio que documente a substituição e limite os campos à mudança descrita nele. "
 				"Se faltar esse trecho, deixe os campos novos vazios e não proponha depreciação; indique a necessidade de revisão se houver dúvida de vigência. "
-				"6) Em general_explanation, ensine a ideia central e deixe uma intervenção breve que valha lembrar: uma pista decisiva, distinção, "
+				"6) Em is_specific_only, avalie se a questão exige conhecimento exclusivo de um órgão/entidade (ex.: regimento interno, estatuto próprio, plano de cargos ou legislação local/interna de um órgão específico) que não deve entrar no roll geral de questões e aleatórias. Se já vier marcada como especifica=true, preserve-a. Só marque is_specific_only=true quando o enunciado ou texto_apoio comprovar essa especificidade, preenchendo specific_orgao e uma justificativa breve em specific_reason; caso contrário, mantenha is_specific_only=false e os dois campos vazios. "
+				"7) Em general_explanation, ensine a ideia central e deixe uma intervenção breve que valha lembrar: uma pista decisiva, distinção, "
 				"cuidado ou princípio transferível, conforme o caso. Com evidência insuficiente, ensine apenas o que for sustentado. "
 				"Responda exclusivamente no JSON Schema solicitado."
 			),
@@ -426,8 +435,10 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 					"materia": question.get("materia"),
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
+					"orgao": question.get("orgao") or "",
 					"ano": question.get("ano"),
 					"depreciada": bool(question.get("deprecated")),
+					"especifica": bool(question.get("specific_only")),
 					"norma_revogada": question.get("deprecated_law") or "",
 					"substituida_por": question.get("replacement_law") or "",
 					"resumo_mudanca": question.get("deprecation_note") or "",
@@ -692,6 +703,9 @@ class _BaseAIAdapter:
 			if claims_change:
 				limitation = "O material fornecido não confirma a mudança de vigência. A questão precisa de revisão da fonte."
 				result.update(evidence_status="insufficient", evidence_limitations=limitation, general_explanation=limitation)
+		result["is_specific_only"] = bool(question.get("specific_only")) or bool(result.get("is_specific_only"))
+		result["specific_orgao"] = str(result.get("specific_orgao") or "").strip()[:140]
+		result["specific_reason"] = str(result.get("specific_reason") or "").strip()[:300]
 		result["option_explanations"] = _normalize_option_feedback(result, ordered_letters)
 		result["enrichment_hash"] = enrichment_hash
 		result["model"] = self.model
@@ -1237,8 +1251,10 @@ def _question_payload(doc, include_teacher_comment: bool = False) -> dict[str, A
 		"materia": getattr(doc, "trivia_materia", None) or getattr(doc, "materia", None),
 		"assunto": getattr(doc, "trivia_assunto", None) or getattr(doc, "assunto", None),
 		"banca": getattr(doc, "trivia_banca", None) or getattr(doc, "banca", None),
+		"orgao": getattr(doc, "trivia_orgao", None) or "",
 		"ano": getattr(doc, "trivia_ano", None) or getattr(doc, "ano", None),
 		"deprecated": bool(int(getattr(doc, "trivia_deprecated", 0) or 0)),
+		"specific_only": bool(int(getattr(doc, "trivia_specific_only", 0) or 0)),
 		"deprecated_law": getattr(doc, "trivia_deprecated_law", None) or "",
 		"replacement_law": getattr(doc, "trivia_replacement_law", None) or "",
 		"deprecation_note": getattr(doc, "trivia_deprecation_note", None) or "",
@@ -1271,9 +1287,18 @@ def _apply_deprecation_fields(doc, data):
 		doc.trivia_deprecation_note = str(data["deprecation_note"]).strip()[:500]
 
 
+def _apply_specific_fields(doc, data):
+	if not data.get("is_specific_only"):
+		return
+	doc.trivia_specific_only = 1
+	if data.get("specific_orgao") and not getattr(doc, "trivia_orgao", None):
+		doc.trivia_orgao = str(data["specific_orgao"]).strip()[:140]
+
+
 def _apply_full_enrichment(doc, data, *, overwrite_explanations=True):
 	_apply_difficulty_fields(doc, data)
 	_apply_deprecation_fields(doc, data)
+	_apply_specific_fields(doc, data)
 	_apply_presentation_fields(doc, data)
 	if data["option_explanations"]:
 		apply_explanations_to_lms_question(doc, data["option_explanations"], overwrite=overwrite_explanations)

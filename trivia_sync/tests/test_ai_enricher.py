@@ -941,6 +941,41 @@ Linha 2",
 		sync_lms_question_title(doc)
 		self.assertEqual(doc.trivia_title, "PCASP · Registro contábil de contribuição patronal ao RPPS (FCC 2015)")
 
+	def test_athena_full_enrichment_covers_specific_only_verification(self):
+		messages, schema, _letters = self.module._build_full_enrich_messages(
+			{
+				"qcode": "Q-ESP-1",
+				"enunciado": "Nos termos do Regimento Interno do TCU, compete ao Plenário:",
+				"options": {"A": "Julgar contas", "B": "Editar decretos"},
+				"correct_option": "A",
+				"orgao": "TCU",
+				"specific_only": True,
+			}
+		)
+		self.assertIn("is_specific_only", schema["properties"])
+		self.assertIn("specific_orgao", schema["properties"])
+		self.assertIn("specific_reason", schema["properties"])
+		self.assertIn("is_specific_only", schema["required"])
+		payload = json.loads(messages[1]["content"])
+		self.assertEqual(payload["orgao"], "TCU")
+		self.assertTrue(payload["especifica"])
+
+		doc_new = types.SimpleNamespace(trivia_specific_only=0, trivia_orgao="")
+		self.module._apply_specific_fields(
+			doc_new,
+			{"is_specific_only": True, "specific_orgao": "Tribunal de Contas da União"},
+		)
+		self.assertEqual(doc_new.trivia_specific_only, 1)
+		self.assertEqual(doc_new.trivia_orgao, "Tribunal de Contas da União")
+
+		doc_existing_org = types.SimpleNamespace(trivia_specific_only=0, trivia_orgao="TCU")
+		self.module._apply_specific_fields(
+			doc_existing_org,
+			{"is_specific_only": True, "specific_orgao": "Outro Nome"},
+		)
+		self.assertEqual(doc_existing_org.trivia_specific_only, 1)
+		self.assertEqual(doc_existing_org.trivia_orgao, "TCU")
+
 
 if __name__ == "__main__":
 	unittest.main()
