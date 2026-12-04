@@ -74,6 +74,11 @@ fixtures = [
 					"LMS Question-trivia_source_authors",
 					"LMS Question-trivia_sync_hash",
 					"LMS Question-trivia_raw_payload",
+					"LMS Course-trivia_course_theme",
+					"LMS Course-trivia_course_depth",
+					"LMS Course-trivia_course_methodology",
+					"LMS Course-trivia_course_theme_title",
+					"LMS Course-trivia_course_slot",
 					"Course Lesson-trivia_athena_evidence",
 				],
 			]
@@ -96,6 +101,7 @@ fixtures = [
 ]
 
 after_install = [
+	"trivia_sync.patches.v0_6.seed_course_methodologies.execute",
 	"trivia_sync.whitelabel.ensure_whitelabel_on_migrate",
 	"trivia_sync.integrations.ai_enricher.ensure_codex_cli_after_migrate",
 ]
@@ -123,6 +129,7 @@ scheduler_events = {
 	],
 }
 doc_events = {
+	"LMS Course": {"validate": "trivia_sync.integrations.course_identity.validate_course_identity"},
 	"LMS Question": {
 		"before_validate": "trivia_sync.integrations.lms_questions.sync_lms_question_title",
 		"on_update": [

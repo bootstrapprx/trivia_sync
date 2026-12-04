@@ -1,5 +1,7 @@
 # Versões de curso da Athena
 
+Os templates iniciais seguem as [profundidades pedagógicas da Athena](../athena-pedagogical-methodology.md#learning-depths).
+
 1. Em homologação, migre o Frappe e confira os três padrões ativos em **Trivia Methodology**. O patch cria os registros iniciais. Edições posteriores ficam no Desk.
 2. No construtor da Athena, crie ou selecione um **Trivia Course Theme**, escolha a profundidade e planeje a ementa. O tema identifica o conteúdo comum ao aluno. O catálogo exibe as versões temáticas na camada Trivia, e usa a profundidade para distinguir os cursos dentro do tema. A metodologia guarda as instruções editoriais. Abra a versão existente para acrescentar aulas à mesma combinação.
 3. Antes de sincronizar o acervo, use **Revisar vínculo do curso** nos cursos existentes. A prévia lista execuções concluídas vinculadas pelo identificador do curso. Sugestões de tema exigem uma questão-semente em comum com outro curso que já tenha tema. O editor pode corrigir ou deixar a classificação em branco.

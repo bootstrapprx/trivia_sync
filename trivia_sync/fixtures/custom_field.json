@@ -559,5 +559,65 @@
     "read_only": 1,
     "permlevel": 1,
     "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Course-trivia_course_theme",
+    "dt": "LMS Course",
+    "fieldname": "trivia_course_theme",
+    "label": "Tema do curso",
+    "fieldtype": "Link",
+    "insert_after": "title",
+    "module": "Trivia Sync",
+    "options": "Trivia Course Theme"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Course-trivia_course_depth",
+    "dt": "LMS Course",
+    "fieldname": "trivia_course_depth",
+    "label": "Profundidade",
+    "fieldtype": "Select",
+    "insert_after": "trivia_course_theme",
+    "module": "Trivia Sync",
+    "options": "\nmais\n180\n360"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Course-trivia_course_methodology",
+    "dt": "LMS Course",
+    "fieldname": "trivia_course_methodology",
+    "label": "Metodologia da Athena",
+    "fieldtype": "Link",
+    "insert_after": "trivia_course_depth",
+    "module": "Trivia Sync",
+    "options": "Trivia Methodology"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Course-trivia_course_theme_title",
+    "dt": "LMS Course",
+    "fieldname": "trivia_course_theme_title",
+    "label": "Nome do tema",
+    "fieldtype": "Data",
+    "insert_after": "trivia_course_methodology",
+    "module": "Trivia Sync",
+    "hidden": 1,
+    "read_only": 1,
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Course-trivia_course_slot",
+    "dt": "LMS Course",
+    "fieldname": "trivia_course_slot",
+    "label": "Chave da versão",
+    "fieldtype": "Data",
+    "insert_after": "trivia_course_theme_title",
+    "module": "Trivia Sync",
+    "hidden": 1,
+    "read_only": 1,
+    "unique": 1,
+    "no_copy": 1
   }
 ]

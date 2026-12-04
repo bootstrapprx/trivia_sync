@@ -1,0 +1,46 @@
+{
+  "doctype": "DocType",
+  "module": "Trivia Sync",
+  "name": "Trivia Course Theme",
+  "autoname": "hash",
+  "title_field": "title",
+  "show_title_field_in_link": 1,
+  "field_order": [
+    "title"
+  ],
+  "fields": [
+    {
+      "fieldname": "title",
+      "fieldtype": "Data",
+      "label": "Nome do tema",
+      "reqd": 1,
+      "in_list_view": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "create": 1,
+      "write": 1
+    },
+    {
+      "role": "Trivia Editor",
+      "read": 1,
+      "create": 1,
+      "write": 1
+    },
+    {
+      "role": "Trivia Reviewer",
+      "read": 1,
+      "create": 0,
+      "write": 0
+    },
+    {
+      "role": "Trivia Integrator",
+      "read": 1,
+      "create": 0,
+      "write": 0
+    }
+  ]
+}

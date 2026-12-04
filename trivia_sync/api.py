@@ -808,7 +808,7 @@ def athena_course_research_enabled():
 def plan_athena_course(
 	seed_question=None,
 	prompt="",
-	level="180",
+	level=None,
 	methodology=None,
 	use_teacher_materials=1,
 	subject=None,
@@ -820,11 +820,12 @@ def plan_athena_course(
 	comparison_date=None,
 	manual_sources=None,
 	edited_blueprint=None,
+	theme=None,
 ):
 	return build_athena_course_blueprint(
 		seed_question=seed_question or None,
 		prompt=prompt or "",
-		level=level or "180",
+		level=level or None,
 		methodology=methodology or None,
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		subject=subject or None,
@@ -836,6 +837,7 @@ def plan_athena_course(
 		comparison_date=comparison_date,
 		manual_sources=manual_sources,
 		edited_blueprint=edited_blueprint,
+		theme=theme or None,
 	)
 
 
@@ -845,11 +847,13 @@ def create_athena_course(
 	target_course=None,
 	seed_question=None,
 	prompt="",
-	level="180",
+	level=None,
 	methodology=None,
 	use_teacher_materials=1,
 	include_quiz=1,
 	research_run=None,
+	theme=None,
+	plan_token=None,
 ):
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
 	return materialize_athena_course(
@@ -857,8 +861,10 @@ def create_athena_course(
 		target_course=target_course or None,
 		seed_question=seed_question or None,
 		prompt=prompt or "",
-		level=level or "180",
+		level=level or None,
 		methodology=methodology or None,
+		theme=theme or None,
+		plan_token=plan_token or None,
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		include_quiz=bool(cint(include_quiz)),
 		owner_user=frappe.session.user,
@@ -872,21 +878,25 @@ def enqueue_athena_course(
 	target_course=None,
 	seed_question=None,
 	prompt="",
-	level="180",
+	level=None,
 	methodology=None,
 	use_teacher_materials=1,
 	include_quiz=1,
 	force=0,
 	reuse_from_run=None,
 	research_run=None,
+	theme=None,
+	plan_token=None,
 ):
 	return launch_athena_course_generation(
 		blueprint=blueprint,
 		target_course=target_course or None,
 		seed_question=seed_question or None,
 		prompt=prompt or "",
-		level=level or "180",
+		level=level or None,
 		methodology=methodology or None,
+		theme=theme or None,
+		plan_token=plan_token or None,
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		include_quiz=bool(cint(include_quiz)),
 		force=bool(cint(force)),
@@ -944,3 +954,10 @@ def export_trivia_catalog(max_courses=50, max_questions=2000, include_materials=
 		max_questions=max(0, min(cint(max_questions or 2000), 5000)),
 		include_materials=bool(cint(include_materials)),
 	)
+
+
+@frappe.whitelist()
+def suggest_legacy_course_identity(course_name):
+	from trivia_sync.integrations.course_identity import suggest_legacy_identity
+
+	return suggest_legacy_identity(course_name)

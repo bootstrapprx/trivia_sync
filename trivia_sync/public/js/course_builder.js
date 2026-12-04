@@ -26,6 +26,7 @@
 				defaultPrompt: message.prompt || "",
 				defaultLevel: message.level || "180",
 				defaultMethodology: message.methodology || "",
+				defaultTheme: message.theme || "",
 				useTeacherMaterials: message.use_teacher_materials,
 				includeQuiz: message.include_quiz,
 				initialBlueprint: message.blueprint,
@@ -43,6 +44,8 @@
 		let researchEnabled = false;
 		let planning = false;
 		let acceptedResearchControls;
+		let acceptedCourseControls;
+		let loadingTarget = false;
 		let currentPlan = options.initialBlueprint
 			? {
 					blueprint: JSON.parse(JSON.stringify(options.initialBlueprint)),
@@ -53,6 +56,7 @@
 						title: __("Questão selecionada anteriormente"),
 					})),
 					research_run: initialResearch.research_run,
+					plan_token: initialResearch.plan_token,
 					evidence: initialResearch.evidence,
 					gaps: initialResearch.gaps,
 					model: initialResearch.model || "checkpoint",
@@ -93,6 +97,15 @@
 					options: "LMS Course",
 					label: __("Adicionar em curso existente (em branco = criar novo curso)"),
 					default: options.targetCourse || "",
+					change: () => { void loadTargetIdentity(); },
+				},
+				{
+					fieldname: "theme",
+					fieldtype: "Link",
+					options: "Trivia Course Theme",
+					label: __("Tema do curso"),
+					default: options.defaultTheme || "",
+					description: __("Selecione um tema existente ou crie um novo nesta lista."),
 				},
 				{
 					fieldname: "sec_prompt",
@@ -126,8 +139,14 @@
 					fieldname: "methodology",
 					fieldtype: "Link",
 					options: "Trivia Methodology",
-					label: __("Metodologia (opcional)"),
+					label: __("Metodologia"),
 					default: options.defaultMethodology || "",
+					description: __("Em branco, usa o template padrão da profundidade."),
+					get_query: () => ({ filters: [
+						["Trivia Methodology", "active", "=", 1],
+						["Trivia Methodology", "activity_type", "=", "Lesson"],
+						["Trivia Methodology", "course_depth", "in", ["", dialog.get_value("level")]],
+					] }),
 				},
 				{
 					fieldname: "col_break_2",
@@ -206,7 +225,11 @@
 			],
 			primary_action_label: __("1. Planejar Ementa com a Athena"),
 			primary_action(values) {
-				if (planning) return;
+				if (planning || loadingTarget) return;
+				if (!values.target_course && !values.theme) {
+					frappe.msgprint(__("Selecione ou crie o tema para o novo curso."));
+					return;
+				}
 				const seed = (values.seed_question || "").trim();
 				const promptText = (values.prompt || "").trim();
 				if (!seed && !promptText) {
@@ -215,6 +238,7 @@
 				}
 				planning = true;
 				const requestedResearchControls = researchControlValues();
+				const requestedCourseControls = courseControlValues();
 				const manualSources = manualSourceRows();
 				const supplyResearch = researchEnabled && Boolean(currentPlan?.research_run || values.jurisdiction !== "auto"
 					|| values.reference_date || values.comparison_date || manualSources.length);
@@ -229,13 +253,15 @@
 						methodology: values.methodology || null,
 						use_teacher_materials: values.use_teacher_materials ? 1 : 0,
 						target_course: values.target_course || null,
+						theme: values.theme || null,
 						include_quiz: values.include_quiz ? 1 : 0,
 						...(supplyResearch ? {
 							jurisdiction: values.jurisdiction,
 							reference_date: values.reference_date,
 							comparison_date: values.comparison_date,
 							manual_sources: manualSources.length ? JSON.stringify(manualSources) : null,
-							edited_blueprint: currentPlan?.research_run ? JSON.stringify(currentPlan.blueprint) : null,
+							edited_blueprint: currentPlan?.research_run && acceptedCourseControls === requestedCourseControls
+								? JSON.stringify(currentPlan.blueprint) : null,
 						} : {}),
 					},
 				}).then(async ({ message }) => {
@@ -246,12 +272,48 @@
 					if (!message?.blueprint) return;
 					currentPlan = message;
 					acceptedResearchControls = requestedResearchControls;
+					acceptedCourseControls = requestedCourseControls;
 					renderBlueprintEditor();
 				}).finally(() => {
 					planning = false;
 				});
 			},
 		});
+
+		const courseControlValues = () => JSON.stringify(
+			["target_course", "theme", "level", "methodology", "seed_question", "prompt", "use_teacher_materials"]
+				.map((key) => dialog.get_value(key) || "")
+		);
+		const loadTargetIdentity = async () => {
+			const target = dialog.get_value("target_course");
+			if (!target) {
+				loadingTarget = false;
+				for (const key of ["theme", "level", "methodology"]) dialog.set_df_property(key, "read_only", 0);
+				return;
+			}
+			loadingTarget = true;
+			try {
+				const { message } = await frappe.db.get_value("LMS Course", target, [
+					"trivia_course_theme", "trivia_course_depth", "trivia_course_methodology",
+				]);
+				if (dialog.get_value("target_course") !== target) return;
+				for (const [key, value] of Object.entries({
+					theme: message?.trivia_course_theme,
+					level: message?.trivia_course_depth,
+					methodology: message?.trivia_course_methodology,
+				})) {
+					await dialog.set_value(key, value || (key === "level" ? "180" : ""));
+					dialog.set_df_property(key, "read_only", Number(key === "theme" || Boolean(value)));
+				}
+			} catch {
+				if (dialog.get_value("target_course") === target) {
+					await dialog.set_value("target_course", "");
+					frappe.msgprint(__("Não foi possível consultar os vínculos do curso de destino."));
+				}
+			} finally {
+				if (dialog.get_value("target_course") === target) loadingTarget = false;
+			}
+		};
 
 		const researchControlNames = ["jurisdiction", "reference_date", "comparison_date", "manual_sources"];
 		const manualSourceRows = () => (dialog.get_value("manual_sources") || []).map((row) =>
@@ -521,12 +583,20 @@
 		});
 
 		wrap.on("click", '[data-action="materialize-course"]', () => {
-			if (!currentPlan || planning) return;
+			if (!currentPlan || planning || loadingTarget) return;
+			if (acceptedCourseControls !== courseControlValues()) {
+				frappe.msgprint(__("Planeje a ementa novamente após alterar os dados do curso."));
+				return;
+			}
 			if (currentPlan.research_run && acceptedResearchControls !== researchControlValues()) {
 				frappe.msgprint(__("Pesquise a ementa novamente para aplicar as alterações de jurisdição, data ou fontes."));
 				return;
 			}
 			const values = dialog.get_values() || {};
+			if (!values.target_course && !values.theme) {
+				frappe.msgprint(__("Selecione ou crie o tema para o novo curso."));
+				return;
+			}
 			const runBg = wrap.find('[data-edit="run-in-background"]').is(":checked");
 			const args = {
 				blueprint: JSON.stringify(currentPlan.blueprint),
@@ -539,6 +609,8 @@
 				include_quiz: values.include_quiz ? 1 : 0,
 				reuse_from_run: options.reuseFromRun || null,
 				research_run: currentPlan.research_run || null,
+				theme: values.theme || null,
+				plan_token: currentPlan.plan_token || null,
 			};
 
 			if (runBg) {
@@ -627,6 +699,8 @@
 		});
 		dialog.show();
 		acceptedResearchControls = researchControlValues();
+		acceptedCourseControls = courseControlValues();
+		if (options.targetCourse) void loadTargetIdentity().then(() => { acceptedCourseControls = courseControlValues(); });
 		if (currentPlan) {
 			renderBlueprintEditor();
 		}

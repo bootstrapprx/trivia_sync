@@ -6,6 +6,7 @@ import traceback
 import unicodedata
 from contextlib import suppress
 from typing import Any
+from uuid import uuid4
 
 import frappe
 
@@ -20,6 +21,11 @@ from trivia_sync.integrations.background import (
 	load_run_parameters,
 	record_run_outcome_on_failure,
 	save_run_checkpoint,
+)
+from trivia_sync.integrations.course_identity import (
+	assign_course_identity,
+	course_slot,
+	resolve_course_identity,
 )
 from trivia_sync.integrations.course_research import (
 	course_lessons,
@@ -659,28 +665,54 @@ def _course_target(name, *, lock=False):
 		frappe.throw("A pesquisa jurídica da Athena só pode ser aplicada a cursos em rascunho.")
 
 
+def _course_plan_key(owner, token):
+	return f"trivia_sync:course-plan:{owner}:{token}"
+
+
+def _planned_course(result, params):
+	if params.get("course_identity") is None:
+		return result
+	token = uuid4().hex
+	frappe.cache().set_value(_course_plan_key(frappe.session.user, token), {
+		key: params.get(key) for key in (
+			"course_identity", "target_course", "seed_question", "prompt", "use_teacher_materials",
+		)
+	}, expires_in_sec=RESUME_TTL)
+	return {
+		**result, "plan_token": token, "theme": params.get("theme"), "methodology": params.get("methodology"),
+		"level": params["level"],
+	}
+
+
 def plan_course_blueprint(
-	seed_question=None, prompt="", level="180", methodology=None, use_teacher_materials=True,
+	seed_question=None, prompt="", level=None, methodology=None, use_teacher_materials=True,
 	subject=None, topic=None, target_course=None, include_quiz=True, jurisdiction=None,
-	reference_date=None, comparison_date=None, manual_sources=None, edited_blueprint=None,
+	reference_date=None, comparison_date=None, manual_sources=None, edited_blueprint=None, theme=None,
 ):
 	"""Planeja diretamente ou enfileira a pesquisa jurídica antes de validar a ementa."""
 	_require_course_role()
 	settings = frappe.get_single("Trivia Sync Settings")
 	if not settings.ai_enabled:
 		frappe.throw("Ative a Athena em Trivia Sync Settings antes de planejar um curso.")
-	level = level if level in VALID_LEVELS else "180"
+	if not (theme or target_course) and level not in VALID_LEVELS:
+		level = "180"
 	prompt = str(prompt or "").strip()
 	seed = frappe.get_doc("LMS Question", seed_question) if seed_question else None
 	if not seed and not str(prompt or "").strip() and not edited_blueprint:
 		frappe.throw("Informe uma questão-base ou escreva uma pergunta/tema norteador para a Athena.")
+	identity = resolve_course_identity(level, methodology, theme, target_course) if theme or target_course else None
+	if identity is not None:
+		level, methodology, theme = (identity[key] for key in ("level", "methodology", "theme"))
 	options = dict(
 		seed_question=seed_question, prompt=prompt, level=level, methodology=methodology,
 		use_teacher_materials=use_teacher_materials, subject=subject, topic=topic,
 	)
+	if identity is not None:
+		options["methodology_text"] = identity["methodology_text"]
+	plan_params = {**options, "theme": theme, "course_identity": identity, "target_course": target_course}
 	edited = _parse_edited_blueprint(edited_blueprint) if edited_blueprint else None
 	if not athena_research.enabled(settings):
-		return _draft_course_blueprint(**options)
+		return _planned_course(_draft_course_blueprint(**options), plan_params)
 	target_title = frappe.db.get_value("LMS Course", target_course, "title") if target_course else ""
 	if not (
 		jurisdiction not in (None, "", "auto") or reference_date or comparison_date or manual_sources
@@ -689,7 +721,7 @@ def plan_course_blueprint(
 	):
 		draft = _draft_course_blueprint(**options)
 		if not _requires_course_research(settings, blueprint=draft["blueprint"]):
-			return draft
+			return _planned_course(draft, plan_params)
 		edited = draft["blueprint"]
 
 	_course_target(target_course)
@@ -699,7 +731,7 @@ def plan_course_blueprint(
 		frappe.throw(str(exc))
 	manual_sources = research_options.pop("manual_sources")
 	params = {
-		**options, "course_phase": "plan", "target_course": target_course, "include_quiz": include_quiz,
+		**plan_params, "course_phase": "plan", "include_quiz": include_quiz,
 		"owner_user": frappe.session.user, "research_options": research_options, "blueprint": edited,
 	}
 	if manual_sources:
@@ -774,6 +806,7 @@ def _run_course_plan(run_name, params):
 				**{key: params[key] for key in (
 					"seed_question", "prompt", "level", "methodology", "use_teacher_materials", "subject", "topic",
 				)},
+				methodology_text=params.get("methodology_text"),
 				provisional=True,
 			)
 			blueprint = params["blueprint"] = draft["blueprint"]
@@ -834,6 +867,7 @@ def _draft_course_blueprint(
 	subject: str | None = None,
 	topic: str | None = None,
 	provisional: bool = False,
+	methodology_text: str | None = None,
 ) -> dict[str, Any]:
 	"""Stage 1: Build an editable Athena course blueprint + matched Ready bank questions."""
 	_require_course_role()
@@ -853,7 +887,8 @@ def _draft_course_blueprint(
 	if not seed_doc and not clean_prompt:
 		frappe.throw("Informe uma questão-base ou escreva uma pergunta/tema norteador para a Athena.")
 
-	methodology_text = _load_methodology(methodology)
+	if methodology_text is None:
+		methodology_text = _load_methodology(methodology)
 
 	context = _pedagogical_context(seed_doc, clean_prompt, use_teacher_materials)
 	bank_candidates = _find_related_bank_questions(
@@ -955,12 +990,13 @@ def _unique_quiz_title(base_title: str) -> str:
 	return f"{clean[:110]} · {frappe.generate_hash(length=6)}"
 
 
-def _fingerprint(blueprint: dict[str, Any], target_course, seed_question, level: str) -> str:
+def _fingerprint(blueprint: dict[str, Any], target_course, seed_question, level: str, theme=None) -> str:
 	raw = json.dumps(
 		{
 			"target": target_course,
 			"seed": seed_question,
 			"level": level,
+			**({"theme": theme} if theme else {}),
 			"title": blueprint.get("course_title"),
 			"chapters": [
 				[c.get("title"), [l.get("title") for l in (c.get("lessons") or [])]]
@@ -1049,7 +1085,19 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 		if target_course:
 			if p.get("evidence_id"):
 				_course_target(target_course, lock=True)
-			course = frappe.get_doc("LMS Course", target_course)
+			identity = p.get("course_identity")
+			course = (
+				frappe.get_doc("LMS Course", target_course, for_update=True)
+				if identity else frappe.get_doc("LMS Course", target_course)
+			)
+			if identity:
+				course.check_permission("write")
+				fields = {
+					"theme": "trivia_course_theme", "level": "trivia_course_depth",
+					"methodology": "trivia_course_methodology",
+				}
+				if any(course.get(field) and course.get(field) != identity[key] for key, field in fields.items()):
+					raise UnrecoverableJobError("Os vínculos do curso de destino mudaram. Planeje a ementa novamente.")
 			course_created = False
 		else:
 			course = frappe.new_doc("LMS Course")
@@ -1061,6 +1109,8 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				blueprint.get("course_description") or f"<p>{course.short_introduction}</p>"
 			)
 			_apply_safe_course_defaults(course, owner_user)
+			if p.get("course_identity"):
+				assign_course_identity(course, p["course_identity"])
 			course.insert(ignore_permissions=True)
 			course_created = True
 
@@ -1318,7 +1368,7 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 			raise UnrecoverableJobError("A ementa salva não possui capítulos válidos.")
 		adapter = get_ai_adapter(settings)
 
-		methodology_text = _load_methodology(p.get("methodology"))
+		methodology_text = p["methodology_text"] if p.get("methodology_text") is not None else _load_methodology(p.get("methodology"))
 		seed_doc = None
 		if p.get("seed_question"):
 			if not frappe.db.exists("LMS Question", p["seed_question"]):
@@ -1529,11 +1579,33 @@ def _prepare_params(
 	include_quiz,
 	owner_user,
 	research_run=None,
+	theme=None,
+	plan_token=None,
 ) -> dict[str, Any]:
 	if isinstance(blueprint, str):
 		blueprint = json.loads(blueprint or "{}")
 	if not isinstance(blueprint, dict):
 		frappe.throw("Estrutura de curso inválida.")
+	prior = None
+	owner = owner_user or frappe.session.user or "Administrator"
+	if research_run:
+		_course_run(research_run)
+		prior = load_run_parameters(research_run)
+	elif plan_token:
+		if not isinstance(plan_token, str) or not re.fullmatch(r"[0-9a-f]{32}", plan_token):
+			frappe.throw("Ementa inválida. Planeje novamente antes de gerar o curso.")
+		prior = frappe.cache().get_value(_course_plan_key(owner, plan_token))
+		if not prior:
+			frappe.throw("A ementa expirou. Planeje novamente antes de gerar o curso.")
+	identity = prior.get("course_identity") if prior else None
+	if identity is not None:
+		for key, submitted in (("level", level), ("methodology", methodology), ("theme", theme)):
+			if submitted and submitted != identity[key]:
+				frappe.throw("O tema, o nível ou a metodologia mudou. Planeje a ementa novamente.")
+	elif theme or target_course:
+		identity = resolve_course_identity(level, methodology, theme, target_course)
+	if identity is not None:
+		level, methodology, theme = (identity[key] for key in ("level", "methodology", "theme"))
 	clean_level = level if level in VALID_LEVELS else "180"
 	blueprint = _clamp_blueprint(blueprint, clean_level)
 	if not blueprint.get("chapters"):
@@ -1547,18 +1619,24 @@ def _prepare_params(
 		"prompt": str(prompt or "").strip(),
 		"level": clean_level,
 		"methodology": methodology or None,
+		"theme": theme or None,
+		"course_identity": identity,
 		"use_teacher_materials": bool(use_teacher_materials),
 		"include_quiz": bool(include_quiz),
-		"owner_user": owner_user or frappe.session.user or "Administrator",
-		"fingerprint": _fingerprint(blueprint, target_course, seed_question, clean_level),
+		"owner_user": owner,
+		"fingerprint": _fingerprint(blueprint, target_course, seed_question, clean_level, theme),
 	}
+	if identity is not None:
+		p["methodology_text"] = identity["methodology_text"]
+	if prior and any(p[key] != prior.get(key) for key in (
+		"seed_question", "prompt", "target_course", "use_teacher_materials",
+	)):
+		frappe.throw("A base, os materiais ou o curso de destino mudou. Planeje a ementa novamente.")
 	if research_run:
-		_course_run(research_run)
-		prior = load_run_parameters(research_run)
 		if not (prior.get("evidence_id") and prior.get("blueprint")):
 			frappe.throw("A execução ainda não possui pesquisa oficial para esta ementa.")
 		if any(p[key] != prior.get(key) for key in (
-			"seed_question", "prompt", "target_course", "level", "methodology", "use_teacher_materials",
+			"seed_question", "prompt", "target_course", "level", "methodology", "theme", "use_teacher_materials",
 		)):
 			frappe.throw("A base, o nível ou o curso de destino mudou. Pesquise novamente a ementa.")
 		_course_target(target_course)
@@ -1581,7 +1659,13 @@ def _prepare_params(
 
 
 def _guard_duplicates(p: dict[str, Any], force: bool) -> None:
-	if not p["target_course"] and not force:
+	if not p["target_course"] and p.get("theme"):
+		existing = frappe.db.get_value(
+			"LMS Course", {"trivia_course_slot": course_slot(p["theme"], p["level"])}, "name",
+		)
+		if existing:
+			frappe.throw(f"Já existe um curso com esta profundidade no tema: {existing}. Selecione-o como curso de destino.")
+	if not p["target_course"] and not p.get("theme") and not force:
 		title = str(p["blueprint"].get("course_title") or "").strip()[:135]
 		existing = frappe.db.exists("LMS Course", {"title": title}) if title else None
 		if existing:
@@ -1612,13 +1696,15 @@ def start_course_generation(
 	target_course: str | None = None,
 	seed_question: str | None = None,
 	prompt: str = "",
-	level: str = "180",
+	level: str | None = None,
 	methodology: str | None = None,
 	use_teacher_materials: bool = True,
 	include_quiz: bool = True,
 	force: bool = False,
 	reuse_from_run: str | None = None,
 	research_run: str | None = None,
+	theme: str | None = None,
+	plan_token: str | None = None,
 ) -> dict[str, Any]:
 	"""Enfileira a geração salvando parâmetros e checkpoints de forma durável no MariaDB."""
 	_require_course_role()
@@ -1635,6 +1721,8 @@ def start_course_generation(
 		frappe.parse_json(include_quiz) if isinstance(include_quiz, str) else include_quiz,
 		frappe.session.user,
 		research_run,
+		theme=theme,
+		plan_token=plan_token,
 	)
 	_guard_duplicates(p, bool(frappe.parse_json(force)) if isinstance(force, str) else bool(force))
 
@@ -1750,7 +1838,7 @@ def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
 			kind="course", subject=params.get("research_run") or run_name,
 		)
 		evidence = athena_research.citation_summary(snapshot)
-	return {
+	result = {
 		"run_name": run_name,
 		"blueprint": params["blueprint"],
 		"target_course": params.get("target_course") or "",
@@ -1758,6 +1846,7 @@ def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
 		"prompt": params.get("prompt") or "",
 		"level": params.get("level") or "180",
 		"methodology": params.get("methodology") or "",
+		"theme": params.get("theme") or "",
 		"use_teacher_materials": 1 if params.get("use_teacher_materials", True) else 0,
 		"include_quiz": 1 if params.get("include_quiz", True) else 0,
 		"cached_lessons_count": len(saved_lessons),
@@ -1770,6 +1859,7 @@ def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
 			["A pesquisa da ementa ainda precisa ser concluída."] if params.get("research_options") and not evidence else []
 		),
 	}
+	return result if result["research_run"] else _planned_course(result, params)
 
 
 @whitelist()
@@ -1785,13 +1875,15 @@ def create_course_from_blueprint(
 	target_course: str | None = None,
 	seed_question: str | None = None,
 	prompt: str = "",
-	level: str = "180",
+	level: str | None = None,
 	methodology: str | None = None,
 	use_teacher_materials: bool = True,
 	include_quiz: bool = True,
 	owner_user: str | None = None,
 	force: bool = False,
 	research_run: str | None = None,
+	theme: str | None = None,
+	plan_token: str | None = None,
 ) -> dict[str, Any]:
 	"""Versão síncrona (testes, bench console, CLI). Para a UI use start_course_generation."""
 	_require_course_role()
@@ -1806,6 +1898,8 @@ def create_course_from_blueprint(
 		include_quiz,
 		owner_user,
 		research_run,
+		theme=theme,
+		plan_token=plan_token,
 	)
 	_guard_duplicates(p, force)
 	run_name = _new_run(status="Running", current_operation="Gerando curso (síncrono)...", parameters=p)

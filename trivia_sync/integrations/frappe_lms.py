@@ -290,6 +290,9 @@ def build_lms_payload(
 	courses = frappe.get_all("LMS Course", **query_kwargs)
 	for course in courses:
 		course_doc = frappe.get_doc("LMS Course", course.name)
+		theme = getattr(course_doc, "trivia_course_theme", None)
+		if theme and not int(getattr(course_doc, "published", 0) or 0):
+			continue
 		modules = []
 		chapters = sorted(course_doc.chapters or [], key=lambda row: row.idx or 0)
 		for chapter_ref in chapters:
@@ -312,7 +315,7 @@ def build_lms_payload(
 						"sourceId": lesson.name,
 					}
 				)
-		course_layer = _normalize_layer(getattr(course_doc, "category", None) or course_doc.title)
+		course_layer = "trivia" if theme else _normalize_layer(getattr(course_doc, "category", None) or course_doc.title)
 		tracks.append(
 			{
 				"title": course_doc.title,
@@ -323,6 +326,9 @@ def build_lms_payload(
 				or "Frappe LMS content.",
 				"source": "frappe-lms",
 				"sourceId": course_doc.name,
+				"courseThemeId": theme or None,
+				"courseThemeTitle": getattr(course_doc, "trivia_course_theme_title", None) or None,
+				"courseDepth": getattr(course_doc, "trivia_course_depth", None) or None,
 				"modules": modules,
 			}
 		)
@@ -333,6 +339,11 @@ def build_lms_payload(
 		"tracks": tracks,
 		"questions": questions,
 	}
+	if getattr(frappe.db, "has_column", lambda *_: False)("LMS Course", "trivia_course_theme"):
+		payload["hiddenCourseSourceIds"] = frappe.get_all("LMS Course", filters={
+			"published": 0,
+			"trivia_course_theme": ["is", "set"],
+		}, pluck="name")
 	if materials:
 		payload["materials"] = materials
 	return payload

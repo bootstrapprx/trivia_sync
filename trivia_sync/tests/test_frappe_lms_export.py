@@ -126,6 +126,33 @@ class TestFrappeLmsQuestionExport(unittest.TestCase):
 		self.assertEqual(module["durationMinutes"], 42)
 		self.assertEqual(module["sourceId"], "LESSON-1")
 
+	def test_exports_course_versions_by_stable_identity_and_excludes_themed_drafts(self):
+		frappe = self.module.frappe
+		courses = {
+			f"CURSO-{level}": types.SimpleNamespace(
+				name=f"CURSO-{level}", title="Direito Administrativo", description="", short_introduction="",
+				chapters=[], category="360", published=int(level != "360"), trivia_course_theme="TEMA-1",
+				trivia_course_theme_title="Direito Administrativo", trivia_course_depth=level,
+				trivia_course_methodology="Nome editorial privado",
+			)
+			for level in ("mais", "180", "360")
+		}
+		with (
+			patch.object(self.module, "settings", return_value=types.SimpleNamespace(only_published=0)),
+			patch.object(self.module, "_export_ready_questions", return_value=[]),
+			patch.object(frappe, "db", types.SimpleNamespace(has_column=lambda *_: True)),
+			patch.object(frappe, "get_all", side_effect=lambda dt, **kw:
+				["CURSO-360"] if kw.get("pluck") == "name" else list(courses.values()), create=True),
+			patch.object(frappe, "get_doc", side_effect=lambda doctype, name: courses[name], create=True),
+		):
+			payload = self.module.build_lms_payload(include_materials=False)
+		tracks = payload["tracks"]
+		self.assertEqual(payload["hiddenCourseSourceIds"], ["CURSO-360"])
+		self.assertEqual([(t["sourceId"], t["courseThemeId"], t["courseDepth"]) for t in tracks],
+			[("CURSO-mais", "TEMA-1", "mais"), ("CURSO-180", "TEMA-1", "180")])
+		self.assertEqual({track["layer"] for track in tracks}, {"trivia"})
+		self.assertTrue(all("metodologia" not in str(track).lower() and "privado" not in str(track) for track in tracks))
+
 	def test_raises_when_export_listing_is_unavailable(self):
 		frappe = self.module.frappe
 		if hasattr(frappe, "get_all"):

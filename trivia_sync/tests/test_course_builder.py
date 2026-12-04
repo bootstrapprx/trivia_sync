@@ -226,6 +226,46 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			["QTS-2026-00213", "QTS-2026-00214"],
 		)
 
+	def test_themed_course_uses_the_same_methodology_snapshot_in_both_stages(self):
+		frappe = self.module.frappe
+		snapshots = {}
+		cache = types.SimpleNamespace(
+			set_value=lambda key, value, **kw: snapshots.__setitem__(key, value),
+			get_value=snapshots.get,
+		)
+		identity = {"theme": "THEME", "level": "180", "methodology": "METHOD", "methodology_text": "instruções originais"}
+		blueprint = {"course_title": "Controle Externo", "chapters": [
+			{"title": "Conceitos", "lessons": [{"title": "Introdução"}]},
+		]}
+		with patch.object(frappe, "cache", return_value=cache, create=True), patch.object(
+			frappe, "get_single", return_value=types.SimpleNamespace(ai_enabled=1),
+		), patch.object(self.module, "resolve_course_identity", return_value=identity, create=True), patch.object(
+			self.module, "_draft_course_blueprint", return_value={"blueprint": blueprint}
+		) as draft:
+			plan = self.module.plan_course_blueprint(prompt="Controle externo", theme="THEME")
+			params = self.module._prepare_params(
+				blueprint, None, None, "Controle externo", "180", "METHOD", True, True, frappe.session.user,
+				theme="THEME", plan_token=plan["plan_token"],
+			)
+		self.assertEqual(draft.call_args.kwargs["methodology_text"], "instruções originais")
+		self.assertEqual(params["methodology_text"], "instruções originais")
+		self.assertEqual(params["theme"], "THEME")
+
+	def test_themed_course_duplicate_guard_checks_slot_instead_of_display_title(self):
+		frappe = self.module.frappe
+		params = {
+			"theme": "THEME", "level": "360", "blueprint": {"course_title": "Mesmo título"},
+			"target_course": None, "fingerprint": "abc",
+		}
+		db = types.SimpleNamespace(get_value=lambda *a: None, exists=lambda *a: self.fail("unexpected title check"))
+		with patch.object(frappe, "db", db), patch.object(
+			frappe, "cache", return_value=types.SimpleNamespace(get_value=lambda key: None), create=True,
+		):
+			self.module._guard_duplicates(params, force=False)
+			db.get_value = lambda *a: "EXISTING-360"
+			with self.assertRaisesRegex(Exception, "EXISTING-360"):
+				self.module._guard_duplicates(params, force=True)
+
 	def test_course_pilot_queues_legal_blueprint_for_durable_research(self):
 		frappe = self.module.frappe
 		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)

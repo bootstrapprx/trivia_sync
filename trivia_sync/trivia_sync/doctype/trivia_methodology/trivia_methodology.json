@@ -5,8 +5,12 @@
   "field_order": [
     "title",
     "activity_type",
+    "course_depth",
+    "is_default",
+    "active",
+    "teaching_section",
     "instructions",
-    "active"
+    "default_slot"
   ],
   "fields": [
     {
@@ -34,6 +38,31 @@
       "fieldtype": "Check",
       "label": "Active",
       "default": "1"
+    },
+    {
+      "fieldname": "course_depth",
+      "fieldtype": "Select",
+      "options": "\nmais\n180\n360",
+      "label": "Profundidade do curso"
+    },
+    {
+      "fieldname": "is_default",
+      "fieldtype": "Check",
+      "label": "Padrão da profundidade"
+    },
+    {
+      "fieldname": "teaching_section",
+      "fieldtype": "Section Break",
+      "label": "Orientações pedagógicas"
+    },
+    {
+      "fieldname": "default_slot",
+      "fieldtype": "Data",
+      "label": "Chave do padrão",
+      "hidden": 1,
+      "read_only": 1,
+      "unique": 1,
+      "no_copy": 1
     }
   ],
   "istable": 0,
