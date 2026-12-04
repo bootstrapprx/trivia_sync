@@ -16,7 +16,7 @@ A chave pode orientar a geração internamente, mas não deve aparecer indevidam
 
 O plano deve descrever ponto de partida realista, resultado final observável, objetivos distintos ordenados por dependência, limitações de fonte, profundidade, abordagem e recuperação/prática planejadas. Cada aula deve contribuir para a capacidade final e possuir objetivo próprio, sem duplicação mecânica.
 
-Limites de geração relatados: até 4 capítulos, 6 aulas por capítulo e 12 aulas no total, para qualquer profundidade. São proteções operacionais, não metas pedagógicas. Não inventar aulas para preencher limites; se o escopo exceder o limite, propor divisão editorial ou reduzir escopo. Planos com excesso estrutural ou objetivos exatamente repetidos devem ser rejeitados/gerados novamente conforme o fluxo; equivalência semântica exige julgamento além do teste literal.
+Limites de geração aplicados à ementa gerada: até 4 capítulos, 6 aulas por capítulo e 12 aulas no total, para qualquer profundidade. Quando incluído, o quiz pode acrescentar uma aula prática adicional (`Prática e Fixação`). São proteções operacionais, não metas pedagógicas. Não inventar aulas para preencher limites; se o escopo exceder o limite, propor divisão editorial ou reduzir escopo. Planos com excesso estrutural ou objetivos exatamente repetidos devem ser rejeitados com mensagem que permita corrigi-los preservando o rascunho (o corte silencioso na submissão foi registrado como lacuna a eliminar); equivalência semântica exige julgamento além do teste literal.
 
 Exemplo de contrato conceitual (não schema vigente):
 

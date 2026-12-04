@@ -58,7 +58,11 @@ Após validar a questão para o uso proposto, aplicar o algoritmo em [QUESTION_D
 | `ambiguous` | Identificar interpretações concorrentes e suspender feedback vinculado a uma chave não determinada. |
 | `insufficient` | Nomear informação ausente e suspender conclusão que dela depende. |
 
-O estado da evidência é independente do estado do gabarito (por exemplo, pendente) e da decisão editorial. Não sobrescrever silenciosamente a chave ou explicações salvas. Quando o adaptador retiver feedback, comunicar limitação em nota/alerta e não tratar a informação anterior preservada como nova validação. A política de exposição ao aluno deve impedir que feedback antigo não validado seja apresentado como correção confirmada; verificar esse comportamento no LMS.
+O preparo editorial, o estado de gabarito pendente, a suficiência da evidência (`supported`, `ambiguous`, `insufficient`) e a licença/redistribuição são verificações distintas e independentes. Uma análise inconclusiva preserva o registro anterior sem sobrescrevê-lo silenciosamente, mas exige decisão docente explícita se houver conflito material com a correção em uso.
+
+Distinguir a revisão comum (baseada no enunciado, apoio e feedback do revisor) da pesquisa jurídica: esta pode propor uma chave independente fundamentada em fontes oficiais e recorte temporal explícito, exigindo aprovação editorial antes de ser aplicada.
+
+Quando o adaptador retiver feedback, comunicar limitação em nota/alerta e não tratar a informação anterior preservada como nova validação. A política de exposição ao aluno deve impedir que feedback antigo não validado seja apresentado como correção confirmada; verificar esse comportamento no LMS.
 
 ### Questões históricas e normativas
 

@@ -41,7 +41,7 @@ A chave editorial estável deve sobreviver à reformulação textual, troca de f
 | Learning offer | Objetivo/revisão, profundidade, abordagem, atividades, rubrica e versão |
 | Evidence | Aluno, oferta, tentativa, resultado, critérios, fonte e validador |
 
-A família é uma proposta de organização, não chave automática de XP. Duas ofertas de profundidades distintas podem compartilhar objetivo se a política editorial reconhecer a mesma progressão de competência; quando há capacidades materialmente distintas, registrar objetivos distintos e relações explícitas. Não usar apenas similaridade textual para fundir objetivos. Alterações semânticas relevantes exigem nova revisão ou novo objetivo, com justificativa. Não criar objetivos artificiais para multiplicar recompensas.
+A família é uma proposta de organização, não chave automática de XP. No runtime atual, o tema (`Trivia Course Theme`) agrupa cursos nas diferentes profundidades (`mais`, `180`, `360`), mas compartilhar tema não torna objetivos equivalentes. A equivalência entre objetivos exige comparar a capacidade pretendida e os critérios avaliados; quando há capacidades materialmente distintas, registrar objetivos distintos e relações explícitas. Não usar apenas similaridade textual para fundir objetivos. Alterações semânticas relevantes exigem nova revisão ou novo objetivo, com justificativa. Não criar objetivos artificiais para multiplicar recompensas.
 
 O modelo deve ser reconciliado com registros existentes antes de criar DocTypes. A ausência de uma entidade com este nome não implica ausência de identidade equivalente. Não migrar chaves ou fundir histórico sem plano, validação de equivalências e auditoria.
 

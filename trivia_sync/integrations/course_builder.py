@@ -184,16 +184,50 @@ def _load_methodology(methodology: str | None) -> str:
 	return ""
 
 
-def _clamp_blueprint(blueprint: dict[str, Any], level: str) -> dict[str, Any]:
+def _validate_blueprint_structure(blueprint: dict[str, Any]) -> None:
 	lim = COURSE_LIMITS
-	chapters = (blueprint.get("chapters") or [])[: lim["chapters"][1]]
-	remaining = lim["total_lessons"][1]
-	for ch in chapters:
-		keep = max(0, min(lim["lessons_per_chapter"][1], remaining))
-		ch["lessons"] = (ch.get("lessons") or [])[:keep]
-		remaining -= len(ch["lessons"])
-	blueprint["chapters"] = [c for c in chapters if c.get("lessons")]
-	return blueprint
+	chapters = blueprint.get("chapters")
+	if not isinstance(chapters, list) or not chapters:
+		frappe.throw("A ementa precisa ter ao menos um capítulo com aulas.")
+	if len(chapters) > lim["chapters"][1]:
+		frappe.throw(
+			f"A ementa tem {len(chapters)} capítulos; o limite é {lim['chapters'][1]}. "
+			"Reduza ou divida a ementa antes de gerar; o rascunho foi preservado."
+		)
+	total_lessons = 0
+	for idx, ch in enumerate(chapters, start=1):
+		items = ch.get("lessons") if isinstance(ch, dict) else None
+		if not isinstance(items, list) or not items:
+			frappe.throw(f"O capítulo {idx} precisa ter ao menos uma aula; o rascunho foi preservado.")
+		if len(items) > lim["lessons_per_chapter"][1]:
+			ch_title = str(ch.get("title") or f"Capítulo {idx}").strip()
+			frappe.throw(
+				f"O capítulo '{ch_title}' tem {len(items)} aulas; o limite por capítulo é {lim['lessons_per_chapter'][1]}. "
+				"Ajuste a ementa antes de gerar; o rascunho foi preservado."
+			)
+		total_lessons += len(items)
+	if total_lessons > lim["total_lessons"][1]:
+		frappe.throw(
+			f"A ementa tem {total_lessons} aulas no total; o limite é {lim['total_lessons'][1]} aulas geradas "
+			"(o quiz acrescenta a aula prática à parte). Reduza a ementa antes de gerar; o rascunho foi preservado."
+		)
+
+
+def _validate_quiz_selection(question_names: list[str] | None) -> tuple[dict[str, Any], list[str]]:
+	selected: dict[str, Any] = {}
+	ineligible: list[str] = []
+	for name in dict.fromkeys(str(q).strip() for q in (question_names or []) if str(q).strip()):
+		if not frappe.db.exists("LMS Question", name):
+			ineligible.append(name)
+			continue
+		question = frappe.get_doc("LMS Question", name)
+		if getattr(question, "trivia_status", None) == "Ready" and not int(
+			getattr(question, "trivia_answer_key_pending", 0) or 0
+		):
+			selected[name] = question
+		else:
+			ineligible.append(name)
+	return selected, ineligible
 
 
 # ---------------------------------------------------------------------------
@@ -1163,16 +1197,14 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				chapter_doc.save(ignore_permissions=True)
 			last_chapter_doc = chapter_doc
 
-		selected = {}
+		selected: dict[str, Any] = {}
 		if p.get("include_quiz", True):
-			for name in dict.fromkeys(str(q).strip() for q in (blueprint.get("recommended_question_names") or [])):
-				if not name or not frappe.db.exists("LMS Question", name):
-					continue
-				question = frappe.get_doc("LMS Question", name)
-				if getattr(question, "trivia_status", None) == "Ready" and not int(
-					getattr(question, "trivia_answer_key_pending", 0) or 0
-				):
-					selected[name] = question
+			selected, ineligible = _validate_quiz_selection(blueprint.get("recommended_question_names"))
+			if ineligible:
+				raise UnrecoverableJobError(
+					f"Os itens selecionados deixaram de ser elegíveis para o quiz ({', '.join(ineligible)}). "
+					"Devolva a seleção ao editor para revisar antes de gravar o quiz."
+				)
 
 		if p.get("include_quiz", True) and selected and last_chapter_doc is not None:
 			quiz_title = _unique_quiz_title(blueprint.get("quiz_title") or f"Fixação · {course.title}")
@@ -1607,9 +1639,14 @@ def _prepare_params(
 	if identity is not None:
 		level, methodology, theme = (identity[key] for key in ("level", "methodology", "theme"))
 	clean_level = level if level in VALID_LEVELS else "180"
-	blueprint = _clamp_blueprint(blueprint, clean_level)
-	if not blueprint.get("chapters"):
-		frappe.throw("A ementa precisa ter ao menos um capítulo com aulas.")
+	_validate_blueprint_structure(blueprint)
+	if bool(include_quiz) and blueprint.get("recommended_question_names"):
+		_, ineligible = _validate_quiz_selection(blueprint.get("recommended_question_names"))
+		if ineligible:
+			frappe.throw(
+				f"Itens selecionados para o quiz não são elegíveis ({', '.join(ineligible)}). "
+				"Revise a seleção antes de gerar o curso; o rascunho foi preservado."
+			)
 	if target_course and not frappe.db.exists("LMS Course", target_course):
 		frappe.throw(f"Curso de destino {target_course} não encontrado.")
 	p = {

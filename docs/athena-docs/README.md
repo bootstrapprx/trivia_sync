@@ -18,7 +18,7 @@ Athena é a camada de engenharia pedagógica do ecossistema educacional: reconst
 | [ASSESSMENT_AND_XP.md](ASSESSMENT_AND_XP.md) | Avaliação, evidência, domínio e recompensa | Política proposta; não atesta implementação |
 | [QUESTION_DIFFICULTY.md](QUESTION_DIFFICULTY.md) | Algoritmo de dificuldade de questões | Revisão candidata 2.0 |
 | [LESSON_DIFFICULTY_XP.md](LESSON_DIFFICULTY_XP.md) | Algoritmo de dificuldade de aulas e XP | Revisão candidata 0.2 |
-| [IMPLEMENTATION.md](IMPLEMENTATION.md) | Mapeamento do relato Frappe e verificações pendentes | Estado documental, não auditoria de código |
+| [IMPLEMENTATION.md](IMPLEMENTATION.md) | Comportamento confirmado no código, lacunas e decisões do piloto | Consolidado nesta revisão |
 | [EVALUATION_PROTOCOL.md](EVALUATION_PROTOCOL.md) | Testes, rubricas e evidências de aceitação | Protocolo proposto |
 | [audits/PEDAGOGICAL_AUDIT_6903c1f.md](audits/PEDAGOGICAL_AUDIT_6903c1f.md) | Registro histórico do diagnóstico e dos resultados relatados | Histórico |
 | [CHANGELOG.md](CHANGELOG.md) | Decisões editoriais, divergências e migração dos textos | Registro desta revisão |

@@ -1,4 +1,5 @@
 """Candidate arithmetic contracts; no Frappe, authorization or persistence."""
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 QUESTION_WEIGHTS = dict(cognitive=25, content=20, textual=15, operations=15,
@@ -27,8 +28,8 @@ def round_half_up(value, places=2):
 
 
 def validated(scores, weights):
-    if set(scores) != set(weights):
-        raise ValueError('Provide exactly the required dimensions')
+    if not isinstance(scores, Mapping) or set(scores) != set(weights):
+        raise ValueError('Provide a mapping of exactly the required dimensions')
     return {k: number(scores[k], 0, 100) for k in weights}
 
 

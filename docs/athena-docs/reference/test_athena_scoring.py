@@ -40,6 +40,9 @@ class ScoringTests(unittest.TestCase):
                 fn({})
             with self.assertRaises(ValueError):
                 fn({**dict.fromkeys(weights,10),'extra':10})
+            for non_map in [list(weights), tuple(weights), set(weights), None, 123]:
+                with self.subTest(non_map=non_map), self.assertRaises(ValueError):
+                    fn(non_map)
 
     def test_review_threshold(self):
         for weights in (QUESTION_WEIGHTS, LESSON_WEIGHTS):

@@ -500,8 +500,20 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 				}
 			],
 			"quiz_title": "Quiz · Pensão por Morte",
-			"recommended_question_names": [seed.name, deprecated_q.name, pending_q.name],
+			"recommended_question_names": [seed.name, pending_q.name],
 		}
+
+		with self.assertRaises(ValueError) as ctx:
+			self.module.create_course_from_blueprint(
+				blueprint=blueprint,
+				seed_question=seed.name,
+				level="180",
+				include_quiz=True,
+				owner_user="professor@example.com",
+			)
+		self.assertIn(pending_q.name, str(ctx.exception))
+
+		blueprint["recommended_question_names"] = [seed.name, deprecated_q.name]
 
 		with patch.object(self.module, "get_ai_adapter", return_value=FakeWriterAdapter()):
 			res = self.module.create_course_from_blueprint(
@@ -685,6 +697,130 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		with patch.object(self.module, "get_ai_adapter", return_value=FlakyMaterializeAdapter()):
 			self.module._execute_course_build("RUN-DURABLE-1", params)
 		self.assertEqual(len(llm_calls), 4, "An edited objective invalidates lessons using the old syllabus.")
+
+	def test_rejects_over_limit_blueprints_preserving_draft(self):
+		seed = self._seed_question()
+		frappe = self.module.frappe
+		frappe.db = types.SimpleNamespace(
+			exists=lambda dt, name=None: dt == "LMS Question" and name == seed.name,
+			get_value=lambda *a, **k: None,
+		)
+
+		def _bp(chapters):
+			return {
+				"course_title": "Curso Limites",
+				"short_introduction": "Introdução.",
+				"course_description": "<p>Descrição.</p>",
+				"chapters": chapters,
+				"quiz_title": "Quiz",
+				"recommended_question_names": [],
+			}
+
+		too_many_chapters = _bp([
+			{"title": f"Cap {i}", "description": "Desc", "lessons": [{"title": f"Aula {i}", "objective": f"Obj {i}"}]}
+			for i in range(1, 6)
+		])
+		with self.assertRaises(ValueError) as ctx:
+			self.module._prepare_params(too_many_chapters, None, seed.name, "", "180", None, False, False, "prof@example.com")
+		self.assertIn("rascunho foi preservado", str(ctx.exception))
+
+		too_many_per_chapter = _bp([
+			{
+				"title": "Cap 1",
+				"description": "Desc",
+				"lessons": [{"title": f"Aula {i}", "objective": f"Obj {i}"} for i in range(1, 8)],
+			}
+		])
+		with self.assertRaises(ValueError) as ctx:
+			self.module._prepare_params(too_many_per_chapter, None, seed.name, "", "180", None, False, False, "prof@example.com")
+		self.assertIn("rascunho foi preservado", str(ctx.exception))
+
+		too_many_total = _bp([
+			{
+				"title": f"Cap {c}",
+				"description": "Desc",
+				"lessons": [{"title": f"Aula {c}.{i}", "objective": f"Obj {c}.{i}"} for i in range(1, 6)],
+			}
+			for c in range(1, 4)
+		])
+		with self.assertRaises(ValueError) as ctx:
+			self.module._prepare_params(too_many_total, None, seed.name, "", "180", None, False, False, "prof@example.com")
+		self.assertIn("12 aulas", str(ctx.exception))
+
+	def test_revalidates_quiz_items_before_writing_quiz(self):
+		seed = self._seed_question()
+		q_item = types.SimpleNamespace(
+			name="QTS-FLIP",
+			question="Pergunta",
+			trivia_status="Ready",
+			trivia_deprecated=0,
+			trivia_answer_key_pending=0,
+			marks=1,
+		)
+		created_quizzes = []
+		rollbacks = []
+		frappe = self.module.frappe
+		frappe.db = types.SimpleNamespace(
+			exists=lambda dt, name=None: dt == "LMS Question" and name in {seed.name, q_item.name},
+			savepoint=lambda name: None,
+			rollback=lambda **kw: rollbacks.append(kw.get("save_point")),
+			set_value=lambda *a, **k: None,
+			get_value=lambda *a, **k: None,
+			commit=lambda: None,
+		)
+		frappe.get_doc = lambda dt, name: {seed.name: seed, q_item.name: q_item}[name]
+		frappe.get_all = lambda *a, **k: []
+
+		def new_doc(dt):
+			doc = types.SimpleNamespace(
+				doctype=dt,
+				name=f"{dt}-1",
+				flags=types.SimpleNamespace(),
+				append=lambda *a, **k: None,
+				reload=lambda: None,
+				save=lambda **k: None,
+				insert=lambda **k: created_quizzes.append(dt) if dt == "LMS Quiz" else None,
+			)
+			return doc
+
+		frappe.new_doc = new_doc
+
+		class FlipWriter:
+			model = "athena-writer"
+
+			def _chat_json(self, messages, schema_name, schema, max_tokens):
+				q_item.trivia_answer_key_pending = 1
+				return {
+					"html_content": "<h2>Aula</h2><p>" + ("Conteúdo didático completo sobre o tema. " * 6) + "</p>",
+					"summary": "Resumo da aula.",
+				}
+
+		blueprint = {
+			"course_title": "Curso Revalidação Quiz",
+			"short_introduction": "Introdução.",
+			"course_description": "<p>Descrição.</p>",
+			"chapters": [
+				{
+					"title": "Cap 1",
+					"description": "Desc",
+					"lessons": [{"title": "Aula 1", "objective": "Objetivo 1", "key_points": ["Ponto"]}],
+				}
+			],
+			"quiz_title": "Quiz",
+			"recommended_question_names": [q_item.name],
+		}
+		with patch.object(self.module, "get_ai_adapter", return_value=FlipWriter()):
+			with self.assertRaises(self.module.UnrecoverableJobError) as ctx:
+				self.module.create_course_from_blueprint(
+					blueprint=blueprint,
+					seed_question=seed.name,
+					level="180",
+					include_quiz=True,
+					owner_user="prof@example.com",
+				)
+		self.assertIn(q_item.name, str(ctx.exception))
+		self.assertEqual(created_quizzes, [])
+		self.assertTrue(rollbacks)
 
 
 if __name__ == "__main__":

@@ -1,22 +1,18 @@
-# Athena — implementação e fronteiras de verificação
+# Athena — implementação, lacunas e decisões do piloto
 
-**Edição:** 2.0-draft · **Base:** relato *Athena Pedagogical Methodology*, diagnóstico inicial em `6903c1f`  
-**Estado:** mapeamento documental; não é auditoria independente do código ou produção.
+**Edição:** 2.0-draft · **Base:** inspeção local em `trivia_sync` (HEAD `e2d0afa` + revisão normativa) e `Trivia`  
+**Estado:** comportamento confirmado no código, lacunas registradas e decisões para o piloto de homologação; verificação em homologação pendente.
 
-## 1. Componentes relatados no `trivia_sync`
+## 1. Comportamento confirmado no código
 
-| Componente | Responsabilidade descrita |
-|---|---|
-| `ai_enricher.py` | Montar evidência da questão; distinguir assunto e competência; confrontar chave; enriquecer explicações |
-| Adaptadores de explicação/geração | Estados supported, ambiguous, insufficient; retenção de feedback vinculado à chave e alerta; restrições normativas |
-| `knowledge.py` | Extrair conceitos em rascunho, relações instrucionais e possibilidade de abstenção; proteção de links publicados |
-| `course_builder.py` | Planejar e escrever a partir de evidência compartilhada; objetivos, seleção de quiz, continuidade, checkpoints e materialização |
-| `pedagogy.py` | Orientação canônica de objetivos, profundidade, raciocínio e evidência |
-| `learning_content.py` | Guias e aulas independentes; apoio e objetivos disponíveis; exclusão de chaves e detecção de desatualização |
-| `Trivia Methodology` | Orientação editorial de abordagem/foco dentro dos objetivos e regras canônicas |
-| Revisão e reflexão | Revisão humana por papéis; adjudicação editorial; reflexão do aluno e resumo de atividade/vereditos |
-
-O documento relata preservação de tratamento de chave pendente, aprovação por papéis, páginas de conhecimento em rascunho, jobs duráveis, definições de profundidade e versões aprovadas. Não atribuir a esses módulos APIs, campos ou relações não documentados.
+| Módulo / Arquivo | Comportamento confirmado | Observações / Lacunas |
+|---|---|---|
+| `ai_enricher.py` (`apply_question_ai_review`) | Distingue revisão comum (`review_with_feedback`) de pesquisa jurídica (`athena_research`, com proposta em cache, `proposal_id`, verificação de revisão da questão e snapshot de fontes). | Preparo editorial (`trivia_status`), `trivia_answer_key_pending`, suficiência da evidência e licença são verificações independentes. Análise inconclusiva preserva o registro anterior, exigindo decisão docente em caso de conflito material. |
+| `course_builder.py` (`COURSE_LIMITS`, `_validate_blueprint_structure`, `_validate_quiz_selection`, `LMS Quiz`) | Limites de 4 capítulos, 6 aulas por capítulo e 12 aulas no total aplicam-se à ementa gerada; o quiz acrescenta 1 aula prática (`Prática e Fixação`) com `passing_percentage = 70`. Itens históricos (`trivia_deprecated = 1`) mantêm `marks = 0`. | **Lacuna corrigida:** `_clamp_blueprint` truncava silenciosamente na submissão; substituído por recusa explícita preservando o rascunho. **Revalidação de quiz:** itens são revalidados antes de gravar o quiz; item inelegível devolve a seleção ao editor sem gravar quiz parcial. |
+| `course_identity.py` (`course_slot`, `validate_course_identity`) | `Trivia Course Theme` agrupa cursos por `(theme, level)` nas profundidades `mais`, `180` e `360`. | Publicação (`published = 1`) de curso gerido pela Athena sem quiz elegível exige verificação revisada com critério de sucesso (`_require_quiz_or_revised_verification`). Compartilhar tema não implica equivalência de objetivos. |
+| `frappe_lms.py` (`_export_ready_questions`, `build_lms_payload`) | Exporta apenas questões `Ready`, licenciadas, não pendentes e não obsoletas para o catálogo; oculta `360` quando configurado. | **Lacuna de teste corrigida:** `test_frappe_lms_export.py` falhava em execução combinada após `test_course_builder.py` por estado compartilhado em `frappe.db`; isolado via `setUp`/`tearDown`. |
+| `Trivia/web/server/modules/calendar/queries.ts` | Transação com lock (`for("update")`) em `studyGoals` e `gamificationProfiles` e chave única em `achievements` para crédito de XP no backend do Trivia. | Caminho real de crédito de XP permanece exclusivamente no backend do Trivia; exige evidência validada no servidor, conciliação dos prêmios existentes e testes de reenvio, concorrência e falha antes do commit. |
+| `docs/athena-docs/reference/athena_scoring.py` | Implementa aritmética decimal candidata (`0,00`–`5,00`) e alvos de XP (`20 + 16S`). | Corrigido `validated()` para rejeitar entradas que não sejam `Mapping` de dimensões; coberto em `test_athena_scoring.py`. Não integrado ao runtime Frappe. |
 
 ## 2. Cobertura e verificação
 
@@ -35,18 +31,21 @@ O documento relata preservação de tratamento de chave pendente, aprovação po
 | Experiência Dioscuri | Metodologia editorial, atividades e reflexões relatadas | Composição executável por profundidade, suporte de destino e rubricas |
 | Domínio real | Nenhuma comprovação ampla no documento | Evidência válida, retenção e transferência com alunos |
 
-## 3. Sequência recomendada de trabalho incremental
+## 3. Decisões e critérios do piloto de homologação
 
-**P0 — Coerência documental e inventário de contratos.** Localizar as políticas de estrelas, estados de aprovação, chaves de objetivo, permissões, relações, APIs e XP realmente existentes. Distinguir contratos vigentes e propostas desta edição. Resolver divergências por ADR/decisão editorial antes de migrar. Não criar DocTypes somente por coincidência de nomes.
+- **Autoria sintética:** criar tema sintético de porcentagens sucessivas e três cursos em rascunho (`mais`, `180`, `360`) com as metodologias existentes; usar quiz nativo para escolhas e rubrica docente (ou ficha restrita do piloto, se o LMS não oferecer coleta adequada) para justificativas.
+- **Tentativa como aluno:** conferir telas e respostas do servidor antes e entre tentativas; se o quiz nativo não retiver a correção completa até o momento previsto, usar devolutiva docente após a tentativa e registrar a limitação. Usar somente questões sintéticas e contas de teste.
+- **Matriz jurídica:** executar [o runbook de avaliação jurídica](../runbooks/athena-legal-evaluation.md) para validar questão de referência, bloqueio por fonte ausente, distinção entre datas, aplicação explícita pelo editor, permissões, fila e preservação do rascunho.
+- **Aceite do piloto:** exigir zero falhas críticas e nota mínima 2 em cada dimensão aplicável da rubrica editorial, registrando revisão do código, modelo efetivo, versão da metodologia, resultado e parecer docente. Cobrir ementa no limite e acima dele, alteração que invalida checkpoint, questão que perde elegibilidade, gabarito em conflito e tentativa anterior à devolutiva.
+- **Acervo existente:** aplicar as regras a novos itens e à próxima revisão material dos existentes, preservando versões e tentativas registradas; encaminhar defeitos confirmados para decisão editorial pontual.
+- **Estrelas e XP pós-piloto:** comparar escala decimal (`0,00`–`5,00`) em ficha editorial com o Rating vigente (`1`–`5`); após ratificação da escala e das rubricas, simular XP com objetivos cuja equivalência tenha sido revisada antes de qualquer integração com o backend do Trivia.
 
-**P1 — Evidência e proveniência.** Conferir identidade persistente de objetivo, versões, fontes e sua preservação em materiais. Mapear dados existentes; acrescentar estrutura apenas onde for demonstrada lacuna. Proteger informação publicada e preservar o histórico.
+## 4. Critério de encerramento e verificação local
 
-**P1 — Experiência e regressão.** Executar protocolo de avaliação em ambiente isolado com fixtures sintéticas, adaptadores reais e interface LMS; conferir atividade antes do feedback, chave pendente, retenção de explicações, quiz, renderização e continuidade. Adicionar verificadores determinísticos quando a regra puder ser verificada com segurança (cálculo, ID, contrato); não confundir checagem de trecho com prova semântica.
+Para cada mudança, registrar referência de commit, contrato/estado anterior, teste executado, evidência, resultado, limitação e decisão.
 
-**P1 — Política de recompensa.** Verificar se a classificação decimal existe e se a política de XP pode ser ativada sem dupla contagem. Só integrar após identidade de objetivo, rubricas e critérios claros, e testes de transação e concorrência. Não alterar recompensas existentes por recalibração silenciosa.
-
-## 4. Critério de encerramento
-
-Para cada mudança, registrar referência de commit, contrato/estado anterior, teste executado, evidência, resultado, limitação e decisão. Testes sintéticos de geração não demonstram integração de banco ou eficácia pedagógica. Um campo previsto em documentação não comprova presença no schema. Uma validação estrutural não garante ausência de erro factual.
-
-Nenhuma inspeção do repositório, execução Frappe, conexão com produção ou alteração de dados foi realizada nesta edição documental. Somente o código de referência isolado pode ser verificado localmente conforme o relatório em `reference/`.
+- **Verificado localmente nesta revisão:**
+  - `docs/athena-docs/reference/test_athena_scoring.py`: 7 testes executados e aprovados (incluindo rejeição de entradas não-`Mapping`).
+  - Suíte combinada sem dependências externas do Bench (`test_course_identity`, `test_course_builder`, `test_frappe_lms_export`, `test_athena_eval`, `test_athena_questions`, `test_course_research`): 57 testes executados e aprovados, após corrigir o isolamento de `frappe.db` em `test_frappe_lms_export.py`.
+  - `test_athena_research.py` requer `bs4`, `jsonschema` e `pypdf` do virtualenv do Bench.
+- **Pendente:** execução e verificação no ambiente de homologação Frappe LMS.

@@ -60,3 +60,39 @@ class CourseIdentityTests(unittest.TestCase):
 			preview = identity.suggest_legacy_identity("controle")
 		self.assertEqual(preview, {"theme": "TEMA-1", "level": "180", "methodology": "Método 180", "runs": ["RUN-A"]})
 		course.check_permission.assert_called_once_with("write")
+
+	def test_publish_without_eligible_quiz_requires_revised_verification(self):
+		from unittest.mock import patch
+
+		def _throw(msg):
+			raise ValueError(msg)
+
+		doc_data = {
+			"name": "CURSO-1",
+			"published": 1,
+			"trivia_course_theme": "TEMA-1",
+			"trivia_course_depth": "180",
+			"trivia_course_methodology": "",
+			"trivia_revised_verification": "",
+		}
+
+		class FakeDoc:
+			def __init__(self, data):
+				self._data = data
+				self.name = data["name"]
+
+			def get(self, key, default=None):
+				return self._data.get(key, default)
+
+		fake_frappe = SimpleNamespace(
+			db=SimpleNamespace(get_value=Mock(return_value=None), exists=Mock(return_value=False)),
+			get_all=Mock(return_value=[]),
+			throw=_throw,
+		)
+		with patch.object(identity, "frappe", fake_frappe):
+			with self.assertRaises(ValueError) as ctx:
+				identity.validate_course_identity(FakeDoc(doc_data))
+			self.assertIn("verificação revisada com critério de sucesso", str(ctx.exception))
+
+			doc_data["trivia_revised_verification"] = "Critério: resolver 2 casos com justificativa"
+			identity.validate_course_identity(FakeDoc(doc_data))

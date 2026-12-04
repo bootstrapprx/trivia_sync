@@ -27,7 +27,7 @@ O domínio é uma conclusão limitada ao objetivo, à rubrica, às condições e
 
 A dificuldade da questão possui seis dimensões; a dificuldade da oferta de aula possui cinco. As questões obrigatórias e suas notas servem como evidência da demanda avaliativa. Não somar estrelas de aulas e questões nem usar a quantidade de itens como multiplicador. Um item muito acima da demanda ensinada exige revisão de alinhamento.
 
-Estrelas descrevem desafio. Nota descreve desempenho sob uma regra de pontuação. XP reconhece avanço validado. Não confundir profundidade ou esforço com domínio.
+Estrelas descrevem desafio. O Rating vigente no runtime opera na escala inteira de 1 a 5; o cálculo decimal de 0,00 a 5,00 permanece como candidato em comparação editorial. Nota descreve desempenho sob uma regra de pontuação: o corte atual de 70% no quiz (`passing_percentage = 70`) valida aprovação no quiz nativo, enquanto o limiar candidato de 80% para domínio tem finalidade distinta (evidência de domínio para XP). XP reconhece avanço validado. Não confundir profundidade ou esforço com domínio.
 
 ## 4. Política proposta de recompensa
 

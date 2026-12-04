@@ -15,6 +15,16 @@ class TestFrappeLmsQuestionExport(unittest.TestCase):
 			sys.modules["requests"] = types.SimpleNamespace(post=None)
 		cls.module = importlib.import_module("trivia_sync.integrations.frappe_lms")
 
+	def setUp(self):
+		self._prev_db = getattr(self.module.frappe, "db", None)
+		self.module.frappe.db = types.SimpleNamespace(exists=lambda doctype, name=None: doctype == "DocType")
+
+	def tearDown(self):
+		if self._prev_db is not None:
+			self.module.frappe.db = self._prev_db
+		elif hasattr(self.module.frappe, "db"):
+			delattr(self.module.frappe, "db")
+
 	def _row(self, **overrides):
 		row = {
 			"name": "QUESTION-1",

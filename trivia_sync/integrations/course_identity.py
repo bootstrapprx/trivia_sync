@@ -69,6 +69,38 @@ def validate_course_identity(doc, method=None):
 		existing = frappe.db.get_value("LMS Course", {"trivia_course_slot": doc.trivia_course_slot}, "name")
 		if existing and existing != doc.name:
 			frappe.throw(f"Já existe um curso com esta profundidade no tema: {existing}.")
+	if int(doc.get("published") or 0) == 1 and (theme or depth or methodology):
+		_require_quiz_or_revised_verification(doc)
+
+
+def _require_quiz_or_revised_verification(doc) -> None:
+	quiz_ids = []
+	if doc.get("name") and hasattr(frappe, "get_all"):
+		quiz_ids = frappe.get_all(
+			"Course Lesson",
+			filters={"course": doc.name, "quiz_id": ["is", "set"]},
+			pluck="quiz_id",
+		) or []
+	has_eligible_quiz = False
+	for quiz_id in quiz_ids:
+		if not quiz_id or not frappe.db.exists("LMS Quiz", quiz_id):
+			continue
+		quiz = frappe.get_doc("LMS Quiz", quiz_id)
+		if getattr(quiz, "questions", None):
+			has_eligible_quiz = True
+			break
+	if has_eligible_quiz:
+		return
+	verification = (
+		doc.get("trivia_revised_verification")
+		or doc.get("revised_verification")
+		or doc.get("success_criterion")
+		or ""
+	)
+	if not str(verification).strip():
+		frappe.throw(
+			"Sem item de quiz adequado, registre uma verificação revisada com critério de sucesso antes de publicar a oferta."
+		)
 
 
 def _run_inputs(run):
