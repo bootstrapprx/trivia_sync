@@ -77,6 +77,7 @@ fixtures = [
 					"LMS Course-trivia_course_theme",
 					"LMS Course-trivia_course_depth",
 					"LMS Course-trivia_course_methodology",
+					"LMS Course-trivia_revised_verification",
 					"LMS Course-trivia_course_theme_title",
 					"LMS Course-trivia_course_slot",
 					"Course Lesson-trivia_athena_evidence",

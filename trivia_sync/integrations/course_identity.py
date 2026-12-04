@@ -3,6 +3,8 @@ import json
 
 import frappe
 
+from trivia_sync.integrations.lms_questions import is_course_quiz_question_eligible
+
 DEPTHS = ("mais", "180", "360")
 TEMPLATES = {
 	"mais": ("Athena · mais", "Ensine a reconhecer e explicar o conceito. Use um exemplo concreto e explicite o indício que o distingue de um conceito próximo."),
@@ -69,38 +71,42 @@ def validate_course_identity(doc, method=None):
 		existing = frappe.db.get_value("LMS Course", {"trivia_course_slot": doc.trivia_course_slot}, "name")
 		if existing and existing != doc.name:
 			frappe.throw(f"Já existe um curso com esta profundidade no tema: {existing}.")
-	if int(doc.get("published") or 0) == 1 and (theme or depth or methodology):
+	if (theme or depth or methodology) and int(doc.get("published") or 0) and doc.has_value_changed("published"):
 		_require_quiz_or_revised_verification(doc)
 
 
 def _require_quiz_or_revised_verification(doc) -> None:
-	quiz_ids = []
-	if doc.get("name") and hasattr(frappe, "get_all"):
-		quiz_ids = frappe.get_all(
-			"Course Lesson",
-			filters={"course": doc.name, "quiz_id": ["is", "set"]},
-			pluck="quiz_id",
-		) or []
-	has_eligible_quiz = False
+	if str(doc.get("trivia_revised_verification") or "").strip():
+		return
+	lessons = frappe.get_all("Course Lesson", filters={"course": doc.name}, fields=["name", "quiz_id"])
+	quiz_ids = {lesson.quiz_id for lesson in lessons if lesson.quiz_id}
+	if lessons and frappe.db.exists("DocType", "LMS Lesson Assessment"):
+		quiz_ids.update(frappe.get_all(
+			"LMS Lesson Assessment",
+			filters={"parent": ["in", [lesson.name for lesson in lessons]], "parenttype": "Course Lesson",
+				"assessment_type": "LMS Quiz", "instructor_only": 0},
+			pluck="assessment_name",
+		))
 	for quiz_id in quiz_ids:
 		if not quiz_id or not frappe.db.exists("LMS Quiz", quiz_id):
 			continue
 		quiz = frappe.get_doc("LMS Quiz", quiz_id)
-		if getattr(quiz, "questions", None):
-			has_eligible_quiz = True
-			break
-	if has_eligible_quiz:
-		return
-	verification = (
-		doc.get("trivia_revised_verification")
-		or doc.get("revised_verification")
-		or doc.get("success_criterion")
-		or ""
+		has_scored_question = False
+		for row in quiz.questions:
+			if (row.marks or 0) <= 0:
+				continue
+			if not row.question or not frappe.db.exists("LMS Question", row.question):
+				break
+			question = frappe.get_doc("LMS Question", row.question)
+			if int(question.trivia_deprecated or 0) or not is_course_quiz_question_eligible(question):
+				break
+			has_scored_question = True
+		else:
+			if has_scored_question:
+				return
+	frappe.throw(
+		"Sem item de quiz adequado, registre uma verificação revisada com critério de sucesso antes de publicar a oferta."
 	)
-	if not str(verification).strip():
-		frappe.throw(
-			"Sem item de quiz adequado, registre uma verificação revisada com critério de sucesso antes de publicar a oferta."
-		)
 
 
 def _run_inputs(run):

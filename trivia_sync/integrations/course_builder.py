@@ -35,7 +35,7 @@ from trivia_sync.integrations.course_research import (
 	reference_html,
 	revalidate_blueprint,
 )
-from trivia_sync.integrations.lms_questions import strip_question_embeds
+from trivia_sync.integrations.lms_questions import is_course_quiz_question_eligible, strip_question_embeds
 from trivia_sync.integrations.pedagogy import (
 	EDITORIAL_GUIDANCE,
 	HISTORICAL_GUIDANCE,
@@ -184,13 +184,13 @@ def _load_methodology(methodology: str | None) -> str:
 	return ""
 
 
-def _validate_blueprint_structure(blueprint: dict[str, Any]) -> None:
+def _blueprint_structure_error(blueprint: dict[str, Any]) -> str | None:
 	lim = COURSE_LIMITS
 	chapters = blueprint.get("chapters")
 	if not isinstance(chapters, list) or not chapters:
-		frappe.throw("A ementa precisa ter ao menos um capítulo com aulas.")
+		return "A ementa precisa ter ao menos um capítulo com aulas."
 	if len(chapters) > lim["chapters"][1]:
-		frappe.throw(
+		return (
 			f"A ementa tem {len(chapters)} capítulos; o limite é {lim['chapters'][1]}. "
 			"Reduza ou divida a ementa antes de gerar; o rascunho foi preservado."
 		)
@@ -198,32 +198,41 @@ def _validate_blueprint_structure(blueprint: dict[str, Any]) -> None:
 	for idx, ch in enumerate(chapters, start=1):
 		items = ch.get("lessons") if isinstance(ch, dict) else None
 		if not isinstance(items, list) or not items:
-			frappe.throw(f"O capítulo {idx} precisa ter ao menos uma aula; o rascunho foi preservado.")
+			return f"O capítulo {idx} precisa ter ao menos uma aula; o rascunho foi preservado."
 		if len(items) > lim["lessons_per_chapter"][1]:
 			ch_title = str(ch.get("title") or f"Capítulo {idx}").strip()
-			frappe.throw(
+			return (
 				f"O capítulo '{ch_title}' tem {len(items)} aulas; o limite por capítulo é {lim['lessons_per_chapter'][1]}. "
 				"Ajuste a ementa antes de gerar; o rascunho foi preservado."
 			)
+		if any(not isinstance(item, dict) for item in items):
+			return f"Revise a estrutura de aula no capítulo {idx} antes de gerar."
 		total_lessons += len(items)
 	if total_lessons > lim["total_lessons"][1]:
-		frappe.throw(
+		return (
 			f"A ementa tem {total_lessons} aulas no total; o limite é {lim['total_lessons'][1]} aulas geradas "
 			"(o quiz acrescenta a aula prática à parte). Reduza a ementa antes de gerar; o rascunho foi preservado."
 		)
+	return None
 
 
-def _validate_quiz_selection(question_names: list[str] | None) -> tuple[dict[str, Any], list[str]]:
+def _validate_quiz_selection(question_names: list[str] | None, *, lock=False) -> tuple[dict[str, Any], list[str]]:
 	selected: dict[str, Any] = {}
 	ineligible: list[str] = []
-	for name in dict.fromkeys(str(q).strip() for q in (question_names or []) if str(q).strip()):
+	if question_names is None:
+		question_names = []
+	if not isinstance(question_names, list) or any(not isinstance(name, str) for name in question_names):
+		frappe.throw("Selecione as questões do quiz em uma lista de identificadores.")
+	for name in dict.fromkeys(name.strip() for name in question_names if name.strip()):
 		if not frappe.db.exists("LMS Question", name):
 			ineligible.append(name)
 			continue
-		question = frappe.get_doc("LMS Question", name)
-		if getattr(question, "trivia_status", None) == "Ready" and not int(
-			getattr(question, "trivia_answer_key_pending", 0) or 0
-		):
+		try:
+			question = frappe.get_doc("LMS Question", name, for_update=True) if lock else frappe.get_doc("LMS Question", name)
+		except frappe.DoesNotExistError:
+			ineligible.append(name)
+			continue
+		if is_course_quiz_question_eligible(question):
 			selected[name] = question
 		else:
 			ineligible.append(name)
@@ -582,17 +591,10 @@ def _build_course_blueprint_messages(context_payload: dict[str, Any], level: str
 
 
 def _validate_generated_blueprint(blueprint: dict[str, Any]) -> str | None:
-	chapters = blueprint.get("chapters")
-	if not isinstance(chapters, list) or not 1 <= len(chapters) <= COURSE_LIMITS["chapters"][1]:
-		return "a ementa precisa ter capítulos dentro do limite técnico"
-	lessons = []
-	for chapter in chapters:
-		items = chapter.get("lessons") if isinstance(chapter, dict) else None
-		if not isinstance(items, list) or not 1 <= len(items) <= COURSE_LIMITS["lessons_per_chapter"][1]:
-			return "cada capítulo precisa ter aulas dentro do limite técnico"
-		lessons.extend(items)
-	if len(lessons) > COURSE_LIMITS["total_lessons"][1]:
-		return "reduza a ementa sem romper a progressão; o limite total é de 12 aulas"
+	if problem := _blueprint_structure_error(blueprint):
+		return problem
+	chapters = blueprint["chapters"]
+	lessons = [lesson for chapter in chapters for lesson in chapter["lessons"]]
 	outcome = blueprint.get("learning_outcome")
 	if not isinstance(outcome, str) or not outcome.strip():
 		return "informe um resultado de aprendizagem verificável para o curso"
@@ -1199,7 +1201,7 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 
 		selected: dict[str, Any] = {}
 		if p.get("include_quiz", True):
-			selected, ineligible = _validate_quiz_selection(blueprint.get("recommended_question_names"))
+			selected, ineligible = _validate_quiz_selection(blueprint.get("recommended_question_names"), lock=True)
 			if ineligible:
 				raise UnrecoverableJobError(
 					f"Os itens selecionados deixaram de ser elegíveis para o quiz ({', '.join(ineligible)}). "
@@ -1210,7 +1212,10 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 			quiz_title = _unique_quiz_title(blueprint.get("quiz_title") or f"Fixação · {course.title}")
 			quiz_doc = frappe.new_doc("LMS Quiz")
 			quiz_doc.title = quiz_title
-			quiz_doc.show_answers = 1
+			quiz_doc.show_answers = int(not p.get("theme"))
+			if p.get("theme"):
+				# LMS can expose explanations after submission even with show_answers off.
+				quiz_doc.max_attempts = 1
 			quiz_doc.passing_percentage = 70
 			if hasattr(quiz_doc, "course"):
 				quiz_doc.course = course.name
@@ -1244,8 +1249,12 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				practice.include_in_preview = 0
 			if hasattr(practice, "quiz_id"):
 				practice.quiz_id = quiz_doc.name
+			feedback = (
+				"Envie a tentativa e consulte a correção com o docente."
+				if p.get("theme") else "Confira os comentários detalhados após responder."
+			)
 			practice.body = _sanitize_html(
-				"<p><strong>Hora de praticar!</strong> Resolva as questões selecionadas abaixo para consolidar os conceitos estudados nas aulas anteriores e confira os comentários detalhados após responder.</p>"
+				f"<p><strong>Hora de praticar!</strong> Resolva as questões selecionadas abaixo. {feedback}</p>"
 			)
 			practice.insert(ignore_permissions=True)
 			lessons_created.append(practice.name)
@@ -1639,8 +1648,9 @@ def _prepare_params(
 	if identity is not None:
 		level, methodology, theme = (identity[key] for key in ("level", "methodology", "theme"))
 	clean_level = level if level in VALID_LEVELS else "180"
-	_validate_blueprint_structure(blueprint)
-	if bool(include_quiz) and blueprint.get("recommended_question_names"):
+	if problem := _blueprint_structure_error(blueprint):
+		frappe.throw(problem)
+	if include_quiz:
 		_, ineligible = _validate_quiz_selection(blueprint.get("recommended_question_names"))
 		if ineligible:
 			frappe.throw(

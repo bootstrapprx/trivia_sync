@@ -61,7 +61,7 @@ class CourseIdentityTests(unittest.TestCase):
 		self.assertEqual(preview, {"theme": "TEMA-1", "level": "180", "methodology": "Método 180", "runs": ["RUN-A"]})
 		course.check_permission.assert_called_once_with("write")
 
-	def test_publish_without_eligible_quiz_requires_revised_verification(self):
+	def test_publication_needs_a_scored_eligible_question_or_revised_verification(self):
 		from unittest.mock import patch
 
 		def _throw(msg):
@@ -84,15 +84,49 @@ class CourseIdentityTests(unittest.TestCase):
 			def get(self, key, default=None):
 				return self._data.get(key, default)
 
+			has_value_changed = Mock(return_value=True)
+
+		question = SimpleNamespace(
+			type="Choices", trivia_status="Ready", trivia_deprecated=0, option_1="A", option_2="B", is_correct_1=1,
+		)
+		row = SimpleNamespace(question="Q1", marks=0)
+		documents = {"QUIZ": SimpleNamespace(questions=[row]), "Q1": question}
+		lesson = SimpleNamespace(name="AULA", quiz_id="QUIZ")
+
+		def get_all(doctype, **kwargs):
+			if doctype == "Course Lesson":
+				return [lesson]
+			if doctype == "LMS Lesson Assessment":
+				self.assertEqual(kwargs["filters"]["instructor_only"], 0)
+				return ["QUIZ"]
+			return []
+
 		fake_frappe = SimpleNamespace(
-			db=SimpleNamespace(get_value=Mock(return_value=None), exists=Mock(return_value=False)),
-			get_all=Mock(return_value=[]),
+			db=SimpleNamespace(get_value=Mock(return_value=None), exists=lambda dt, name: name in documents),
+			get_all=get_all,
+			get_doc=lambda dt, name: documents[name],
 			throw=_throw,
 		)
 		with patch.object(identity, "frappe", fake_frappe):
-			with self.assertRaises(ValueError) as ctx:
+			with self.assertRaisesRegex(ValueError, "verificação revisada"):
+				identity.validate_course_identity(FakeDoc(doc_data))  # Histórico sem pontuação.
+			row.marks = 1
+			question.trivia_answer_key_pending = 1
+			with self.assertRaisesRegex(ValueError, "verificação revisada"):
 				identity.validate_course_identity(FakeDoc(doc_data))
-			self.assertIn("verificação revisada com critério de sucesso", str(ctx.exception))
+			question.trivia_answer_key_pending = 0
+			identity.validate_course_identity(FakeDoc(doc_data))
+			documents["QUIZ"].questions.append(SimpleNamespace(question="REMOVIDA", marks=1))
+			with self.assertRaisesRegex(ValueError, "verificação revisada"):
+				identity.validate_course_identity(FakeDoc(doc_data))
+			documents["QUIZ"].questions.pop()
+			lesson.quiz_id = None
+			documents["LMS Lesson Assessment"] = None
+			identity.validate_course_identity(FakeDoc(doc_data))
 
+			row.marks = 0
+			legacy = FakeDoc(doc_data)
+			legacy.has_value_changed = Mock(return_value=False)
+			identity.validate_course_identity(legacy)
 			doc_data["trivia_revised_verification"] = "Critério: resolver 2 casos com justificativa"
 			identity.validate_course_identity(FakeDoc(doc_data))

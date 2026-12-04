@@ -461,7 +461,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			set_value=lambda *a, **k: None,
 			get_value=lambda *a, **k: None,
 		)
-		frappe.get_doc = lambda dt, name: questions_db[name]
+		frappe.get_doc = lambda dt, name, **kwargs: questions_db[name]
 		frappe.get_all = lambda *a, **k: []
 
 		long_lesson_html = (
@@ -515,11 +515,15 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 
 		blueprint["recommended_question_names"] = [seed.name, deprecated_q.name]
 
-		with patch.object(self.module, "get_ai_adapter", return_value=FakeWriterAdapter()):
+		identity = {"level": "180", "theme": "TEMA-1", "methodology": None, "methodology_text": ""}
+		with patch.object(self.module, "get_ai_adapter", return_value=FakeWriterAdapter()), patch.object(
+			self.module, "resolve_course_identity", return_value=identity,
+		):
 			res = self.module.create_course_from_blueprint(
 				blueprint=blueprint,
 				seed_question=seed.name,
 				level="180",
+				theme="TEMA-1",
 				include_quiz=True,
 				owner_user="professor@example.com",
 			)
@@ -537,6 +541,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		quiz = created_docs["LMS Quiz"][0]
 		self.assertEqual([(q.question, q.marks) for q in quiz.questions], [(seed.name, 2), (deprecated_q.name, 0)])
 		self.assertEqual(quiz.total_marks, 2)
+		self.assertEqual((quiz.show_answers, quiz.max_attempts), (0, 1))
 
 		practice_lesson = created_docs["Course Lesson"][-1]
 		self.assertEqual(practice_lesson.quiz_id, quiz.name)
@@ -752,6 +757,10 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		q_item = types.SimpleNamespace(
 			name="QTS-FLIP",
 			question="Pergunta",
+			type="Choices",
+			option_1="A",
+			option_2="B",
+			is_correct_1=1,
 			trivia_status="Ready",
 			trivia_deprecated=0,
 			trivia_answer_key_pending=0,
@@ -759,6 +768,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 		)
 		created_quizzes = []
 		rollbacks = []
+		question_reads = []
 		frappe = self.module.frappe
 		frappe.db = types.SimpleNamespace(
 			exists=lambda dt, name=None: dt == "LMS Question" and name in {seed.name, q_item.name},
@@ -768,7 +778,12 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			get_value=lambda *a, **k: None,
 			commit=lambda: None,
 		)
-		frappe.get_doc = lambda dt, name: {seed.name: seed, q_item.name: q_item}[name]
+		def get_doc(dt, name, *, for_update=False):
+			if name == q_item.name:
+				question_reads.append(for_update)
+			return {seed.name: seed, q_item.name: q_item}[name]
+
+		frappe.get_doc = get_doc
 		frappe.get_all = lambda *a, **k: []
 
 		def new_doc(dt):
@@ -819,8 +834,19 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 					owner_user="prof@example.com",
 				)
 		self.assertIn(q_item.name, str(ctx.exception))
+		self.assertEqual(question_reads, [False, True])
 		self.assertEqual(created_quizzes, [])
 		self.assertTrue(rollbacks)
+
+	def test_quiz_and_lesson_inputs_are_validated_before_generation(self):
+		blueprint = {"chapters": [{"lessons": ["Aula"]}]}
+		args = (None, None, "", "180", None, False, True, "prof@example.com")
+		with self.assertRaisesRegex(ValueError, "estrutura de aula"):
+			self.module._prepare_params(blueprint, *args)
+		blueprint["chapters"][0]["lessons"] = [{"title": "Aula"}]
+		blueprint["recommended_question_names"] = "Q1"
+		with self.assertRaisesRegex(ValueError, "lista de identificadores"):
+			self.module._prepare_params(blueprint, *args)
 
 
 if __name__ == "__main__":

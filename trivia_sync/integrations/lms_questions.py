@@ -279,6 +279,17 @@ def extract_lms_question_options(doc) -> tuple[dict[str, str], list[str], dict[s
 	return options, correct, explanations
 
 
+def is_course_quiz_question_eligible(doc) -> bool:
+	if (
+		getattr(doc, "type", None) != "Choices"
+		or getattr(doc, "trivia_status", None) != "Ready"
+		or int(getattr(doc, "trivia_answer_key_pending", 0) or 0)
+	):
+		return False
+	options, correct, _ = extract_lms_question_options(doc)
+	return len(options) >= 2 and bool(correct)
+
+
 def apply_explanations_to_lms_question(doc, explanations_by_letter: dict[str, str], *, overwrite: bool = True) -> int:
 	filled = 0
 	total = 0
