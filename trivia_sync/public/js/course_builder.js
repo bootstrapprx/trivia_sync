@@ -103,9 +103,9 @@
 					fieldname: "theme",
 					fieldtype: "Link",
 					options: "Trivia Course Theme",
-					label: __("Tema do curso"),
+					label: __("Tema do curso (opcional)"),
 					default: options.defaultTheme || "",
-					description: __("Selecione um tema existente ou crie um novo nesta lista."),
+					description: __("Opcional. Selecione ou crie um tema para agrupar versões mais, 180 e 360."),
 				},
 				{
 					fieldname: "sec_prompt",
@@ -226,10 +226,6 @@
 			primary_action_label: __("1. Planejar Ementa com a Athena"),
 			primary_action(values) {
 				if (planning || loadingTarget) return;
-				if (!values.target_course && !values.theme) {
-					frappe.msgprint(__("Selecione ou crie o tema para o novo curso."));
-					return;
-				}
 				const seed = (values.seed_question || "").trim();
 				const promptText = (values.prompt || "").trim();
 				if (!seed && !promptText) {
@@ -593,10 +589,6 @@
 				return;
 			}
 			const values = dialog.get_values() || {};
-			if (!values.target_course && !values.theme) {
-				frappe.msgprint(__("Selecione ou crie o tema para o novo curso."));
-				return;
-			}
 			const runBg = wrap.find('[data-edit="run-in-background"]').is(":checked");
 			const args = {
 				blueprint: JSON.stringify(currentPlan.blueprint),
