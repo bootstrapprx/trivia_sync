@@ -198,7 +198,7 @@ app_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
 	"/assets/trivia_sync/js/math_renderer.js?v=2",
 	"/assets/trivia_sync/js/exam_importer.js",
-	"/assets/trivia_sync/js/course_builder.js?v=4",
+	"/assets/trivia_sync/js/course_builder.js?v=5",
 ]
 web_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
