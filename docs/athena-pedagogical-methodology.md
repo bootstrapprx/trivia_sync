@@ -1,5 +1,16 @@
 # Athena Pedagogical Methodology
 
+**A**dvanced
+
+**T**echnology for
+
+**H**olistic
+
+**E**ducation and
+
+**N**ormative
+
+**A**lignment
 Athena uses a question to reconstruct the knowledge a learner needs, teach it, and design a way to demonstrate it. The existing Frappe workflows support three connected paths: question enrichment and review, reusable study material, and question-to-course generation.
 
 ## Repository audit
