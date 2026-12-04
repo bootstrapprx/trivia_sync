@@ -1,0 +1,12 @@
+test_calibration (test_athena_scoring.ScoringTests.test_calibration) ... ok
+test_invalid_inputs (test_athena_scoring.ScoringTests.test_invalid_inputs) ... ok
+test_lesson_original_examples (test_athena_scoring.ScoringTests.test_lesson_original_examples) ... ok
+test_question_bounds_and_bands (test_athena_scoring.ScoringTests.test_question_bounds_and_bands) ... ok
+test_question_original_examples (test_athena_scoring.ScoringTests.test_question_original_examples) ... ok
+test_review_threshold (test_athena_scoring.ScoringTests.test_review_threshold) ... ok
+test_reward_milestones_and_topups (test_athena_scoring.ScoringTests.test_reward_milestones_and_topups) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.001s
+
+OK
