@@ -8,6 +8,26 @@
 	frappe.ui.form.on("LMS Course", {
 		refresh(frm) {
 			if (frm.is_new() || !canManage()) return;
+			if (!Number(frm.doc.published) && frm.has_perm("write") && [
+				"System Manager", "Trivia Editor", "Trivia Reviewer",
+			].some((role) => frappe.user.has_role(role))) {
+				frm.add_custom_button(__("Athena · Engenharia de questões"), async () => {
+					if (frm.is_dirty()) {
+						frappe.msgprint(__("Salve o curso antes de abrir a avaliação."));
+						return;
+					}
+					const courseName = frm.doc.name;
+					await frappe.require("/assets/trivia_sync/js/question_engineering.js");
+					const open = window.trivia_sync?.openAthenaAssessment;
+					if (!open) {
+						frappe.msgprint(__("Não foi possível carregar a engenharia de questões."));
+						return;
+					}
+					await open(courseName, () => {
+						if (frm.doc.name === courseName && !frm.is_dirty()) frm.reload_doc();
+					});
+				}, __("Trivia Concursos"));
+			}
 			if (frappe.user.has_role("System Manager") || frappe.user.has_role("Trivia Editor")) {
 				frm.add_custom_button(__("Revisar vínculo do curso"), async () => {
 					const { message } = await frappe.call({

@@ -116,6 +116,16 @@ class CourseIdentityTests(unittest.TestCase):
 				identity.validate_course_identity(FakeDoc(doc_data))
 			question.trivia_answer_key_pending = 0
 			identity.validate_course_identity(FakeDoc(doc_data))
+			question.trivia_assessment_quiz = "QUIZ"
+			documents["QUIZ"].trivia_assessment_course = "OUTRO-CURSO"
+			with self.assertRaisesRegex(ValueError, "verificação revisada"):
+				identity.validate_course_identity(FakeDoc(doc_data))
+			documents["QUIZ"].trivia_assessment_course = "CURSO-1"
+			identity.validate_course_identity(FakeDoc(doc_data))
+			question.trivia_assessment_quiz = "OUTRO-QUIZ"
+			with self.assertRaisesRegex(ValueError, "verificação revisada"):
+				identity.validate_course_identity(FakeDoc(doc_data))
+			question.trivia_assessment_quiz = None
 			documents["QUIZ"].questions.append(SimpleNamespace(question="REMOVIDA", marks=1))
 			with self.assertRaisesRegex(ValueError, "verificação revisada"):
 				identity.validate_course_identity(FakeDoc(doc_data))

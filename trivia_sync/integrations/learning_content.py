@@ -9,7 +9,7 @@ from frappe.utils.pdf import get_pdf
 
 from trivia_sync.integrations import athena_research
 from trivia_sync.integrations.ai_enricher import OpenAICompatibleAdapter, get_ai_adapter
-from trivia_sync.integrations.lms_questions import strip_question_embeds
+from trivia_sync.integrations.lms_questions import SHARED_QUESTION_FILTER, strip_question_embeds
 
 LEVELS = {"mais", "180", "360"}
 ACTIVE_VERSION_STATUSES = ("Draft", "Pending Approval", "Approved", "Published")
@@ -46,7 +46,7 @@ def _check_course(recipe, require_lesson=False):
 
 
 def _query_lms_sources(concurso_cargo=None, trivia_subject=None, trivia_topic=None, syllabus_topic=None, only_ready=True):
-	filters: dict = {"type": "Choices"}
+	filters: dict = {"type": "Choices", **SHARED_QUESTION_FILTER}
 	if only_ready:
 		filters["trivia_status"] = "Ready"
 	if concurso_cargo:

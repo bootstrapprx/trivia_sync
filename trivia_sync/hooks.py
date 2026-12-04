@@ -35,6 +35,7 @@ fixtures = [
 					"LMS Question-trivia_replacement_law",
 					"LMS Question-trivia_deprecation_note",
 					"LMS Question-trivia_source_type",
+					"LMS Question-trivia_assessment_quiz",
 					"LMS Question-trivia_qcode",
 					"LMS Question-trivia_source_key",
 					"LMS Question-trivia_texto_apoio",
@@ -81,6 +82,7 @@ fixtures = [
 					"LMS Course-trivia_course_theme_title",
 					"LMS Course-trivia_course_slot",
 					"Course Lesson-trivia_athena_evidence",
+					"LMS Quiz-trivia_assessment_course",
 				],
 			]
 		],
@@ -120,6 +122,11 @@ after_request = ["trivia_sync.whitelabel.after_request"]
 override_whitelisted_methods = {
 	"frappe.apps.get_apps": "trivia_sync.whitelabel.get_apps",
 	"lms.lms.api.get_branding": "trivia_sync.whitelabel.get_branding",
+	"lms.lms.doctype.lms_quiz.lms_quiz.get_question_bank": "trivia_sync.integrations.assessment_scope.get_question_bank",
+}
+
+permission_query_conditions = {
+	"LMS Question": "trivia_sync.integrations.assessment_scope.shared_question_query_condition",
 }
 
 scheduler_events = {
@@ -130,14 +137,44 @@ scheduler_events = {
 	],
 }
 doc_events = {
-	"LMS Course": {"validate": "trivia_sync.integrations.course_identity.validate_course_identity"},
+	"LMS Course": {
+		"validate": [
+			"trivia_sync.integrations.course_identity.validate_course_identity",
+			"trivia_sync.integrations.assessment_scope.validate_outline_scope",
+			"trivia_sync.integrations.question_engineering.validate_assessment_publication",
+		],
+		"before_rename": "trivia_sync.integrations.assessment_scope.validate_scope_merge",
+	},
 	"LMS Question": {
-		"before_validate": "trivia_sync.integrations.lms_questions.sync_lms_question_title",
+		"before_validate": [
+			"trivia_sync.integrations.assessment_scope.validate_question_scope",
+			"trivia_sync.integrations.lms_questions.sync_lms_question_title",
+		],
+		"before_rename": "trivia_sync.integrations.assessment_scope.validate_scope_merge",
 		"on_update": [
 			"trivia_sync.integrations.lms_questions.sync_deprecated_quiz_marks",
 			"trivia_sync.integrations.learning_content.invalidate_stale_materials_for_question",
 		],
 	},
+	"LMS Quiz": {"validate": "trivia_sync.integrations.assessment_scope.validate_quiz_scope"},
+	"LMS Quiz Question": {
+		"validate": "trivia_sync.integrations.assessment_scope.validate_quiz_question_row",
+		"on_trash": "trivia_sync.integrations.assessment_scope.validate_quiz_question_delete",
+	},
+	"LMS Quiz Submission": {
+		"validate": "trivia_sync.integrations.question_engineering.validate_assessment_submission",
+	},
+	"Course Lesson": {"validate": [
+		"trivia_sync.integrations.assessment_scope.validate_lesson_scope",
+		"trivia_sync.integrations.question_engineering.validate_assessment_lesson",
+	]},
+	"Course Chapter": {"validate": "trivia_sync.integrations.assessment_scope.validate_outline_scope"},
+	"Chapter Reference": {"validate": "trivia_sync.integrations.assessment_scope.validate_outline_scope"},
+	"Lesson Reference": {"validate": "trivia_sync.integrations.assessment_scope.validate_outline_scope"},
+	"LMS Batch": {"validate": "trivia_sync.integrations.assessment_scope.validate_batch_scope"},
+	"LMS Lesson Assessment": {"validate": "trivia_sync.integrations.assessment_scope.validate_quiz_placement_row"},
+	"LMS Assessment": {"validate": "trivia_sync.integrations.assessment_scope.validate_quiz_placement_row"},
+	"LMS Batch Timetable": {"validate": "trivia_sync.integrations.assessment_scope.validate_quiz_placement_row"},
 	"Trivia Methodology": {"on_update": "trivia_sync.integrations.learning_content.invalidate_stale_materials_for_methodology"},
 }
 doctype_js = {

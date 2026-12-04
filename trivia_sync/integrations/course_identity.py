@@ -91,6 +91,9 @@ def _require_quiz_or_revised_verification(doc) -> None:
 		if not quiz_id or not frappe.db.exists("LMS Quiz", quiz_id):
 			continue
 		quiz = frappe.get_doc("LMS Quiz", quiz_id)
+		origin = getattr(quiz, "trivia_assessment_course", None)
+		if origin and origin != doc.name:
+			continue
 		has_scored_question = False
 		for row in quiz.questions:
 			if (row.marks or 0) <= 0:
@@ -98,7 +101,9 @@ def _require_quiz_or_revised_verification(doc) -> None:
 			if not row.question or not frappe.db.exists("LMS Question", row.question):
 				break
 			question = frappe.get_doc("LMS Question", row.question)
-			if int(question.trivia_deprecated or 0) or not is_course_quiz_question_eligible(question):
+			if int(question.trivia_deprecated or 0) or not is_course_quiz_question_eligible(
+				question, quiz_name=quiz_id if origin else None,
+			):
 				break
 			has_scored_question = True
 		else:

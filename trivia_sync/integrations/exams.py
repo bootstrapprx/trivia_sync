@@ -1,5 +1,7 @@
 import frappe
 
+from trivia_sync.integrations.lms_questions import SHARED_QUESTION_FILTER
+
 
 def build_lms_quiz_from_bank(
 	quiz_name: str,
@@ -21,7 +23,7 @@ def build_lms_quiz_from_bank(
 	quiz = frappe.get_doc("LMS Quiz", quiz_name)
 	quiz.check_permission("write")
 
-	filters: dict = {"type": "Choices"}
+	filters: dict = {"type": "Choices", **SHARED_QUESTION_FILTER}
 	if only_ready:
 		filters["trivia_status"] = "Ready"
 	if not include_deprecated:

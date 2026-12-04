@@ -107,7 +107,7 @@
     "fieldname": "trivia_source_type",
     "label": "Source",
     "fieldtype": "Select",
-    "options": "Manual\nQAPI\nExternal",
+    "options": "Manual\nQAPI\nExternal\nAthena",
     "default": "Manual",
     "in_standard_filter": 1,
     "insert_after": "trivia_deprecation_note",
@@ -544,6 +544,34 @@
     "hidden": 1,
     "insert_after": "trivia_sync_hash",
     "module": "Trivia Sync"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Question-trivia_assessment_quiz",
+    "dt": "LMS Question",
+    "fieldname": "trivia_assessment_quiz",
+    "label": "Avaliação Athena de origem",
+    "fieldtype": "Link",
+    "options": "LMS Quiz",
+    "insert_after": "trivia_raw_payload",
+    "module": "Trivia Sync",
+    "hidden": 1,
+    "read_only": 1,
+    "no_copy": 1
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "LMS Quiz-trivia_assessment_course",
+    "dt": "LMS Quiz",
+    "fieldname": "trivia_assessment_course",
+    "label": "Curso de origem da avaliação Athena",
+    "fieldtype": "Link",
+    "options": "LMS Course",
+    "insert_after": "course",
+    "module": "Trivia Sync",
+    "hidden": 1,
+    "read_only": 1,
+    "no_copy": 1
   },
   {
     "doctype": "Custom Field",
