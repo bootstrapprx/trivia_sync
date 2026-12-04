@@ -4,10 +4,12 @@ import re
 import time
 import traceback
 import unicodedata
+from contextlib import suppress
 from typing import Any
 
 import frappe
 
+from trivia_sync.integrations import athena_research
 from trivia_sync.integrations.ai_enricher import AIEnrichmentError, _question_payload, get_ai_adapter
 from trivia_sync.integrations.background import (
 	UnrecoverableJobError,
@@ -18,6 +20,14 @@ from trivia_sync.integrations.background import (
 	load_run_parameters,
 	record_run_outcome_on_failure,
 	save_run_checkpoint,
+)
+from trivia_sync.integrations.course_research import (
+	course_lessons,
+	course_research_options,
+	coverage_gap,
+	plan_digest,
+	reference_html,
+	revalidate_blueprint,
 )
 from trivia_sync.integrations.lms_questions import strip_question_embeds
 from trivia_sync.integrations.pedagogy import (
@@ -34,6 +44,7 @@ COURSE_ROLES = ("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia In
 VALID_LEVELS = {"mais", "180", "360"}
 DEFAULT_COVER_IMAGE = "/assets/trivia_sync/images/athena_course_cover.svg"
 SAVEPOINT = "athena_course_build"
+MANUAL_SOURCES_SCOPE = "course-manual-sources"
 LOCK_TTL = 2 * 60 * 60
 RESUME_TTL = 24 * 60 * 60
 
@@ -620,11 +631,201 @@ def _build_lesson_writer_messages(
 
 
 # ---------------------------------------------------------------------------
-# Estágio 1: ementa (síncrono, uma chamada de LLM)
+# Estágio 1: planejamento da ementa
 # ---------------------------------------------------------------------------
 
 
+def _requires_course_research(settings, *, seed=None, prompt="", subject=None, topic=None, blueprint=None):
+	if not athena_research.enabled(settings):
+		return False
+	return athena_research.is_legal(
+		prompt, subject, topic,
+		*(getattr(seed, field, "") for field in (
+			"trivia_title", "trivia_materia", "trivia_assunto", "trivia_deprecated_law", "question",
+		)),
+		json.dumps(blueprint, ensure_ascii=False) if blueprint else "",
+	)
+
+
+def _course_target(name, *, lock=False):
+	if not name:
+		return
+	if lock:
+		course = frappe.get_doc("LMS Course", name, for_update=True)
+	else:
+		course = frappe.get_doc("LMS Course", name)
+	course.check_permission("write")
+	if int(course.published or 0):
+		frappe.throw("A pesquisa jurídica da Athena só pode ser aplicada a cursos em rascunho.")
+
+
 def plan_course_blueprint(
+	seed_question=None, prompt="", level="180", methodology=None, use_teacher_materials=True,
+	subject=None, topic=None, target_course=None, include_quiz=True, jurisdiction=None,
+	reference_date=None, comparison_date=None, manual_sources=None, edited_blueprint=None,
+):
+	"""Planeja diretamente ou enfileira a pesquisa jurídica antes de validar a ementa."""
+	_require_course_role()
+	settings = frappe.get_single("Trivia Sync Settings")
+	if not settings.ai_enabled:
+		frappe.throw("Ative a Athena em Trivia Sync Settings antes de planejar um curso.")
+	level = level if level in VALID_LEVELS else "180"
+	prompt = str(prompt or "").strip()
+	seed = frappe.get_doc("LMS Question", seed_question) if seed_question else None
+	if not seed and not str(prompt or "").strip() and not edited_blueprint:
+		frappe.throw("Informe uma questão-base ou escreva uma pergunta/tema norteador para a Athena.")
+	options = dict(
+		seed_question=seed_question, prompt=prompt, level=level, methodology=methodology,
+		use_teacher_materials=use_teacher_materials, subject=subject, topic=topic,
+	)
+	edited = _parse_edited_blueprint(edited_blueprint) if edited_blueprint else None
+	if not athena_research.enabled(settings):
+		return _draft_course_blueprint(**options)
+	target_title = frappe.db.get_value("LMS Course", target_course, "title") if target_course else ""
+	if not (
+		jurisdiction not in (None, "", "auto") or reference_date or comparison_date or manual_sources
+		or _requires_course_research(settings, seed=seed, prompt=prompt, subject=subject, topic=topic, blueprint=edited)
+		or athena_research.is_legal(target_title)
+	):
+		draft = _draft_course_blueprint(**options)
+		if not _requires_course_research(settings, blueprint=draft["blueprint"]):
+			return draft
+		edited = draft["blueprint"]
+
+	_course_target(target_course)
+	try:
+		research_options = course_research_options(jurisdiction, reference_date, comparison_date, manual_sources)
+	except ValueError as exc:
+		frappe.throw(str(exc))
+	manual_sources = research_options.pop("manual_sources")
+	params = {
+		**options, "course_phase": "plan", "target_course": target_course, "include_quiz": include_quiz,
+		"owner_user": frappe.session.user, "research_options": research_options, "blueprint": edited,
+	}
+	if manual_sources:
+		private_inputs = athena_research._save_snapshot(
+			params["owner_user"], "course", MANUAL_SOURCES_SCOPE, {"manual_sources": manual_sources},
+		)
+		params["manual_sources_id"] = private_inputs["id"]
+	run_name = _new_run(current_operation="Na fila para pesquisa jurídica da ementa...", parameters=params)
+	return _dispatch_course_plan(run_name, params)
+
+
+def _dispatch_course_plan(run_name, params):
+	dispatched = dispatch_background_job(
+		f"{__name__}._run_course_plan", kwargs={"run_name": run_name, "params": params}, queue="long",
+		timeout=3600, job_name=f"athena_course_plan_{run_name}", run_name=run_name,
+	)
+	return {"run": run_name, "status": "Queued", **dispatched}
+
+
+def _read_course_research_options(params):
+	options = dict(params["research_options"])
+	if params.get("manual_sources_id"):
+		inputs = athena_research.load_snapshot(
+			params["manual_sources_id"], owner=params.get("evidence_owner") or params["owner_user"],
+			kind="course", subject=MANUAL_SOURCES_SCOPE,
+		)
+		options["manual_sources"] = inputs["manual_sources"]
+	return options
+
+
+def _persist_course_params(run_name, params):
+	frappe.db.set_value(
+		"Trivia Sync Run", run_name, "parameters_json",
+		json.dumps(params, ensure_ascii=False, default=str), update_modified=False,
+	)
+
+
+def _model_metadata(adapter):
+	metadata = getattr(adapter, "last_call_metadata", {}) or {}
+	return {key: metadata[key] for key in (
+		"requested_model", "model", "provider", "requested_effort", "reasoning_effort",
+	) if metadata.get(key) is not None}
+
+
+def _course_evidence_blocked(run_name, params):
+	_persist_course_params(run_name, params)
+	frappe.db.set_value(
+		"Trivia Sync Run", run_name,
+		{"status": "Blocked", "resumable": 0, "finished_at": frappe.utils.now_datetime(),
+		 "current_operation": "Ementa salva com lacunas de evidência", "error_log": "\n".join(params["gaps"])},
+		update_modified=False,
+	)
+	frappe.db.commit()
+	return {"run": run_name, "status": "Blocked", "gaps": params["gaps"]}
+
+
+def _run_course_plan(run_name, params):
+	"""Mantém a ementa editável mesmo quando faltam fontes oficiais."""
+	frappe.db.set_value(
+		"Trivia Sync Run", run_name, {"status": "Running", "started_at": frappe.utils.now_datetime()},
+		update_modified=False,
+	)
+	try:
+		_progress(run_name, 5, "Estruturando a ementa para pesquisa jurídica")
+		settings = frappe.get_single("Trivia Sync Settings")
+		if not athena_research.enabled(settings) or not settings.ai_enabled:
+			raise UnrecoverableJobError("Ative a pesquisa jurídica da Athena para validar a ementa.")
+		adapter = get_ai_adapter(settings)
+		blueprint = params.get("blueprint")
+		if not blueprint:
+			draft = _draft_course_blueprint(
+				**{key: params[key] for key in (
+					"seed_question", "prompt", "level", "methodology", "use_teacher_materials", "subject", "topic",
+				)},
+				provisional=True,
+			)
+			blueprint = params["blueprint"] = draft["blueprint"]
+			params["bank_candidates"] = draft["bank_candidates"]
+			_persist_course_params(run_name, params)
+
+		_progress(run_name, 25, "Pesquisando fontes oficiais aplicáveis à ementa")
+		seed = frappe.get_doc("LMS Question", params["seed_question"]) if params.get("seed_question") else None
+		context = _pedagogical_context(seed, params["prompt"], False)
+		item = context.get("questao_referencia") or {}
+		snapshot = athena_research.research(
+			settings, adapter,
+			context={"orientacao": params["prompt"], "ementa": blueprint,
+				"questao": {key: item.get(key) for key in ("enunciado", "materia", "assunto", "ano")}},
+			owner=params["owner_user"], kind="course", subject=run_name,
+			**_read_course_research_options(params),
+		)
+		params["evidence_id"] = snapshot["id"]
+		_persist_course_params(run_name, params)
+		_progress(run_name, 70, "Verificando a cobertura de cada aula")
+		params["gaps"] = _verify_course_plan(adapter, blueprint, snapshot)
+		params["plan_digest"] = plan_digest(blueprint)
+		params["model"] = adapter.model
+		params["research_model_metadata"] = _model_metadata(adapter)
+		if params["gaps"]:
+			_course_evidence_blocked(run_name, params)
+			return
+		_persist_course_params(run_name, params)
+		frappe.db.set_value(
+			"Trivia Sync Run", run_name,
+			{"status": "Completed", "finished_at": frappe.utils.now_datetime(), "error_log": None,
+			 "current_operation": "Ementa validada para edição"},
+			update_modified=False,
+		)
+		frappe.db.commit()
+	except Exception as exc:
+		record_run_outcome_on_failure(
+			run_name, exc, traceback.format_exc(), has_valid_params=True,
+			checkpoint_summary="Ementa salva" if params.get("blueprint") else "Pesquisa jurídica pendente",
+		)
+
+
+def _verify_course_plan(adapter, blueprint, snapshot):
+	if snapshot["status"] == "ready":
+		try:
+			revalidate_blueprint(adapter, blueprint, snapshot)
+		except athena_research.ResearchBlocked as exc:
+			return [str(exc)]
+	return coverage_gap(blueprint, snapshot)
+
+
+def _draft_course_blueprint(
 	seed_question: str | None = None,
 	prompt: str = "",
 	level: str = "180",
@@ -632,6 +833,7 @@ def plan_course_blueprint(
 	use_teacher_materials: bool = True,
 	subject: str | None = None,
 	topic: str | None = None,
+	provisional: bool = False,
 ) -> dict[str, Any]:
 	"""Stage 1: Build an editable Athena course blueprint + matched Ready bank questions."""
 	_require_course_role()
@@ -679,6 +881,11 @@ def plan_course_blueprint(
 
 	adapter = get_ai_adapter(settings)
 	messages, schema = _build_course_blueprint_messages(context_payload, clean_level)
+	if provisional:
+		messages[0]["content"] += (
+			" Esta é uma ementa provisória, anterior à pesquisa oficial. Formule títulos e objetivos de investigação "
+			"sem antecipar conclusões jurídicas, atribuir vigência ou afirmar o teor de normas."
+		)
 	valid_names = {q["name"] for q in bank_candidates}
 
 	def validate_plan(plan):
@@ -779,7 +986,10 @@ def _lessons_key(run_name: str) -> str:
 
 
 def _progress(run_name: str, percent: float, text: str) -> None:
-	frappe.db.set_value("Trivia Sync Run", run_name, "current_operation", text[:140], update_modified=False)
+	values = {"current_operation": text[:140]}
+	if hasattr(frappe.db, "has_column") and frappe.db.has_column("Trivia Sync Run", "heartbeat_at"):
+		values["heartbeat_at"] = frappe.utils.now_datetime()
+	frappe.db.set_value("Trivia Sync Run", run_name, values, update_modified=False)
 	frappe.db.commit()
 	if hasattr(frappe, "publish_progress"):
 		try:
@@ -787,8 +997,6 @@ def _progress(run_name: str, percent: float, text: str) -> None:
 				percent,
 				title="Athena · Gerando curso",
 				description=text,
-				doctype="Trivia Sync Run",
-				docname=run_name,
 			)
 		except Exception:
 			pass
@@ -839,6 +1047,8 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 	frappe.db.savepoint(SAVEPOINT)
 	try:
 		if target_course:
+			if p.get("evidence_id"):
+				_course_target(target_course, lock=True)
 			course = frappe.get_doc("LMS Course", target_course)
 			course_created = False
 		else:
@@ -883,6 +1093,9 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 				if hasattr(lesson_doc, "include_in_preview"):
 					lesson_doc.include_in_preview = 0
 				lesson_doc.body = _sanitize_html(gen["html_content"])
+				if p.get("evidence_id"):
+					lesson_doc.body += gen.get("references_html") or ""
+					lesson_doc.trivia_athena_evidence = gen["review_evidence_id"]
 				lesson_doc.insert(ignore_permissions=True)
 				lessons_created.append(lesson_doc.name)
 				chapter_new_lessons.append(lesson_doc.name)
@@ -982,6 +1195,98 @@ def _materialize_course(p: dict[str, Any], course_title: str, generated: dict[st
 		raise
 
 
+def _parse_edited_blueprint(raw):
+	try:
+		blueprint = json.loads(raw) if isinstance(raw, str) else raw
+		if not isinstance(blueprint, dict):
+			raise ValueError
+		# Bind only the editable ementa. Coverage and citations are always assigned by the server.
+		for field in ("course_title", "short_introduction", "course_description", "learning_outcome",
+			"source_limitations", "quiz_title"):
+			if not isinstance(blueprint.get(field, ""), str) or len(blueprint.get(field, "")) > 1500:
+				raise ValueError
+		selected = blueprint.get("recommended_question_names", [])
+		if not isinstance(selected, list) or any(not isinstance(name, str) for name in selected):
+			raise ValueError
+		for chapter in blueprint["chapters"]:
+			if any(not isinstance(chapter.get(key, ""), str) for key in ("title", "description")):
+				raise ValueError
+		for _, lesson in course_lessons(blueprint):
+			if any(not isinstance(lesson.get(key, ""), str) for key in ("title", "objective", "retrieval")):
+				raise ValueError
+			if any(not isinstance(point, str) for point in lesson.get("key_points", [])):
+				raise ValueError
+			lesson.pop("legal_points", None)
+		blueprint.pop("legal_claims", None)
+		if problem := _validate_generated_blueprint(blueprint):
+			frappe.throw(problem)
+	except (TypeError, AttributeError, KeyError, ValueError):
+		frappe.throw("Estrutura da ementa inválida.")
+	return blueprint
+
+
+def _course_run(run_name, *, lock=False):
+	row = frappe.db.get_value(
+		"Trivia Sync Run", run_name,
+		["name", "owner", "operation", "status", "current_operation", "records_created", "error_log"],
+		as_dict=True,
+		**({"for_update": True} if lock else {}),
+	)
+	if not row or row.operation != "Create LMS Course":
+		frappe.throw(f"Execução {run_name} não encontrada.")
+	if row.owner != frappe.session.user and "System Manager" not in frappe.get_roles():
+		frappe.throw("Apenas o autor da execução ou um System Manager pode acessá-la.")
+	return row
+
+
+def _course_evidence(p, settings, seed):
+	blueprint = p["blueprint"]
+	research_run = p.get("research_run")
+	if not research_run:
+		target_title = frappe.db.get_value("LMS Course", p["target_course"], "title") if p.get("target_course") else ""
+		if _requires_course_research(settings, seed=seed, prompt=p["prompt"], subject=target_title, blueprint=blueprint):
+			raise UnrecoverableJobError("Planeje a ementa com pesquisa jurídica antes de gerar o curso.")
+		return None
+	if not athena_research.enabled(settings):
+		raise UnrecoverableJobError("Ative a pesquisa jurídica da Athena para gerar este curso.")
+	snapshot = athena_research.load_snapshot(
+		p["evidence_id"], owner=p["evidence_owner"], kind="course", subject=research_run,
+	)
+	return snapshot
+
+
+def _lesson_snapshot(snapshot, lesson):
+	source_ids = {source_id for point in lesson.get("legal_points", []) for source_id in point["source_ids"]}
+	return {**snapshot, "sources": [source for source in snapshot["sources"] if source["id"] in source_ids]}
+
+
+def _validate_grounded_lesson(data, lesson, snapshot):
+	if problem := _validate_lesson(data):
+		return problem
+	if re.search(r"<a\b|https?://", data["html_content"], flags=re.IGNORECASE):
+		return "Os links de referência serão adicionados pelo sistema."
+	used = {claim["source_id"] for claim in data.get("legal_claims", [])}
+	source_dates = {source["id"]: source.get("reference_date") for source in snapshot["sources"]}
+	for point in lesson.get("legal_points", []):
+		support = used.intersection(point["source_ids"])
+		if not support or not set(point.get("reference_dates") or []) <= {source_dates[key] for key in support}:
+			return f"Demonstre a fundamentação de {point['point']} com o trecho atribuído à aula."
+
+
+def _verified_lesson_checkpoint(cached, snapshot, owner):
+	if not cached.get("review_evidence_id") or not cached.get("review_evidence_subject"):
+		return False
+	review = athena_research.load_snapshot(
+		cached["review_evidence_id"], owner=owner, kind="course", subject=cached["review_evidence_subject"],
+	)
+	return (
+		review["status"] == "ready"
+		and review["digest"] == cached.get("review_evidence_digest")
+		and review["parent_evidence_id"] == snapshot["id"]
+		and review["parent_evidence_digest"] == snapshot["digest"]
+	)
+
+
 def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 	"""Fase 1 (LLM, sem escrita de domínio) + fase 2 (transação única)."""
 	cache = frappe.cache()
@@ -1020,6 +1325,21 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 				raise UnrecoverableJobError("A questão de referência não existe mais. Edite a ementa e escolha outra fonte.")
 			seed_doc = frappe.get_doc("LMS Question", p["seed_question"])
 		context = _pedagogical_context(seed_doc, p.get("prompt", ""), p.get("use_teacher_materials", True))
+		snapshot = _course_evidence(p, settings, seed_doc)
+		if snapshot:
+			_course_target(p.get("target_course"))
+			if not frappe.get_meta("Course Lesson").has_field("trivia_athena_evidence"):
+				raise UnrecoverableJobError("Atualize o esquema do site antes de gerar aulas com evidências.")
+			_progress(run_name, 5, "Verificando evidências da ementa editada")
+			if p.get("plan_digest") != plan_digest(blueprint):
+				p["gaps"] = _verify_course_plan(adapter, blueprint, snapshot)
+			else:
+				p["gaps"] = coverage_gap(blueprint, snapshot)
+			p["plan_digest"] = plan_digest(blueprint)
+			if p["gaps"]:
+				return _course_evidence_blocked(run_name, p)
+			_persist_course_params(run_name, p)
+			frappe.db.commit()
 
 		if p.get("target_course"):
 			course_title = (
@@ -1069,20 +1389,67 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 					learning_outcome=blueprint.get("learning_outcome") or "",
 					source_limitations=blueprint.get("source_limitations") or "",
 				)
+				lesson_evidence = None
+				if snapshot:
+					lesson_evidence = _lesson_snapshot(snapshot, les_spec)
+					messages[0]["content"] += (
+						" Desenvolva todos os pontos essenciais atribuídos à aula e use somente os trechos fornecidos "
+						"para as afirmações normativas, inclusive no resumo. Não coloque URLs no texto."
+					)
+					messages.append({"role": "user", "content": json.dumps({
+						"pontos_essenciais": les_spec.get("legal_points"), "codigo_aula": key,
+					}, ensure_ascii=False)})
+				hash_inputs = [adapter.model, messages, schema]
+				if lesson_evidence:
+					hash_inputs.append(lesson_evidence)
+				elif athena_research.enabled(settings):
+					hash_inputs.append("research-required-for-legal-lessons")
 				input_hash = hashlib.sha256(
-					json.dumps([adapter.model, messages, schema], sort_keys=True, ensure_ascii=False).encode("utf-8")
+					json.dumps(hash_inputs, sort_keys=True, ensure_ascii=False).encode("utf-8")
 				).hexdigest()
 				cached_lesson = generated.get(key) or {}
-				if cached_lesson.get("input_hash") != input_hash or _validate_lesson(cached_lesson):
+				if (
+					cached_lesson.get("input_hash") != input_hash or _validate_lesson(cached_lesson)
+					or (lesson_evidence and not _verified_lesson_checkpoint(cached_lesson, lesson_evidence, p["owner_user"]))
+				):
 					_progress(
 						run_name, done * 100 / total, f"Gerando aula {done + 1}/{total}: {les_title[:60]}"
 					)
-					data = _chat_json_retry(
-						adapter, messages, "athena_course_lesson", schema, 5500, validator=_validate_lesson
-					)
+					if lesson_evidence:
+						try:
+							data = athena_research.grounded_json(
+								adapter, messages, "athena_course_lesson", schema, 5500, lesson_evidence,
+								validator=lambda draft, spec=les_spec, evidence=lesson_evidence: (
+									_validate_grounded_lesson(draft, spec, evidence)
+								),
+								allow_no_claims=not les_spec.get("legal_points"),
+							)
+						except athena_research.ResearchBlocked as exc:
+							p["gaps"] = [f"{les_title}. {exc}"]
+							return _course_evidence_blocked(run_name, p)
+					else:
+						data = _chat_json_retry(
+							adapter, messages, "athena_course_lesson", schema, 5500, validator=_validate_lesson
+						)
+						if _requires_course_research(settings, prompt=data["html_content"]):
+							raise UnrecoverableJobError("A aula abordou conteúdo jurídico. Planeje a ementa com pesquisa oficial.")
 					generated[key] = {
 						"html_content": data["html_content"], "summary": data["summary"], "input_hash": input_hash,
+						"model_metadata": _model_metadata(adapter),
 					}
+					if lesson_evidence:
+						claims = data["legal_claims"]
+						review_subject = f"{run_name}.{key}"
+						review = athena_research.record_review_evidence(
+							lesson_evidence, owner=p["owner_user"], kind="course", subject=review_subject, claims=claims,
+						)
+						generated[key].update(
+							review_evidence_id=review["id"], review_evidence_digest=review["digest"],
+							review_evidence_subject=review_subject,
+						)
+						generated[key]["references_html"] = reference_html(
+							lesson_evidence, {claim["source_id"] for claim in claims},
+						)
 					save_run_checkpoint(
 						run_name,
 						{"lessons": generated},
@@ -1094,6 +1461,11 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 
 		_progress(run_name, 95, "Gravando curso, capítulos, aulas e quiz")
 		result = _materialize_course(p, course_title, generated)
+		if snapshot:
+			p["lesson_model_metadata"] = {
+				key: lesson["model_metadata"] for key, lesson in generated.items() if lesson.get("model_metadata")
+			}
+			_persist_course_params(run_name, p)
 
 		clear_run_checkpoint_on_complete(run_name, summary=f"Curso concluído ({total} aulas)")
 		frappe.db.set_value(
@@ -1108,26 +1480,11 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 			update_modified=False,
 		)
 		frappe.db.commit()
-		cache.delete_value(_lessons_key(run_name))
-		cache.delete_value(_payload_key(run_name))
-		if hasattr(frappe, "publish_progress"):
-			try:
-				frappe.publish_progress(
-					100,
-					title="Athena · Gerando curso",
-					description="Concluído",
-					doctype="Trivia Sync Run",
-					docname=run_name,
-				)
-			except Exception:
-				pass
-		result.pop("records", None)
-		result["model"] = adapter.model
-		return result
 	except Exception as exc:
 		tb = traceback.format_exc()
+		frappe.db.rollback()
 		frappe.log_error(tb, "Trivia Sync · Athena Course Builder")
-		saved_count = len((load_run_checkpoint(run_name).get("lessons") or {}))
+		saved_count = len(load_run_checkpoint(run_name).get("lessons") or {})
 		ckpt_label = f"{saved_count}/{total} aula(s) preservada(s) no banco" if saved_count else "0 aulas geradas (ementa salva)"
 		record_run_outcome_on_failure(
 			run_name,
@@ -1138,9 +1495,19 @@ def _execute_course_build(run_name: str, p: dict[str, Any]) -> dict[str, Any]:
 		)
 		raise
 	finally:
-		fp = p.get("fingerprint")
-		if fp:
-			cache.delete_value(_lock_key(fp))
+		if fp := p.get("fingerprint"):
+			with suppress(Exception):
+				cache.delete_value(_lock_key(fp))
+
+	for key in (_lessons_key(run_name), _payload_key(run_name)):
+		with suppress(Exception):
+			cache.delete_value(key)
+	if hasattr(frappe, "publish_progress"):
+		with suppress(Exception):
+			frappe.publish_progress(100, title="Athena · Gerando curso", description="Concluído")
+	result.pop("records", None)
+	result["model"] = adapter.model
+	return result
 
 
 def _run_course_job(run_name: str, params: dict[str, Any]) -> None:
@@ -1161,6 +1528,7 @@ def _prepare_params(
 	use_teacher_materials,
 	include_quiz,
 	owner_user,
+	research_run=None,
 ) -> dict[str, Any]:
 	if isinstance(blueprint, str):
 		blueprint = json.loads(blueprint or "{}")
@@ -1172,7 +1540,7 @@ def _prepare_params(
 		frappe.throw("A ementa precisa ter ao menos um capítulo com aulas.")
 	if target_course and not frappe.db.exists("LMS Course", target_course):
 		frappe.throw(f"Curso de destino {target_course} não encontrado.")
-	return {
+	p = {
 		"blueprint": blueprint,
 		"target_course": target_course or None,
 		"seed_question": seed_question or None,
@@ -1184,6 +1552,32 @@ def _prepare_params(
 		"owner_user": owner_user or frappe.session.user or "Administrator",
 		"fingerprint": _fingerprint(blueprint, target_course, seed_question, clean_level),
 	}
+	if research_run:
+		_course_run(research_run)
+		prior = load_run_parameters(research_run)
+		if not (prior.get("evidence_id") and prior.get("blueprint")):
+			frappe.throw("A execução ainda não possui pesquisa oficial para esta ementa.")
+		if any(p[key] != prior.get(key) for key in (
+			"seed_question", "prompt", "target_course", "level", "methodology", "use_teacher_materials",
+		)):
+			frappe.throw("A base, o nível ou o curso de destino mudou. Pesquise novamente a ementa.")
+		_course_target(target_course)
+		blueprint = p["blueprint"] = _parse_edited_blueprint(blueprint)
+		p.update(
+			research_run=prior.get("research_run") or research_run,
+			evidence_id=prior["evidence_id"],
+			evidence_owner=prior.get("evidence_owner") or prior["owner_user"],
+			research_options=prior["research_options"],
+			manual_sources_id=prior.get("manual_sources_id"),
+		)
+		if plan_digest(blueprint) == prior.get("plan_digest"):
+			for (_, lesson), (_, validated) in zip(
+				course_lessons(blueprint), course_lessons(prior["blueprint"]), strict=True,
+			):
+				if "legal_points" in validated:
+					lesson["legal_points"] = validated["legal_points"]
+			p["plan_digest"] = prior["plan_digest"]
+	return p
 
 
 def _guard_duplicates(p: dict[str, Any], force: bool) -> None:
@@ -1224,6 +1618,7 @@ def start_course_generation(
 	include_quiz: bool = True,
 	force: bool = False,
 	reuse_from_run: str | None = None,
+	research_run: str | None = None,
 ) -> dict[str, Any]:
 	"""Enfileira a geração salvando parâmetros e checkpoints de forma durável no MariaDB."""
 	_require_course_role()
@@ -1239,6 +1634,7 @@ def start_course_generation(
 		else use_teacher_materials,
 		frappe.parse_json(include_quiz) if isinstance(include_quiz, str) else include_quiz,
 		frappe.session.user,
+		research_run,
 	)
 	_guard_duplicates(p, bool(frappe.parse_json(force)) if isinstance(force, str) else bool(force))
 
@@ -1246,13 +1642,13 @@ def start_course_generation(
 	if not settings.ai_enabled:
 		frappe.throw("Ative a Athena em Trivia Sync Settings antes de gerar um curso.")
 
+	if reuse_from_run:
+		_course_run(reuse_from_run)
 	course_label = str(p["blueprint"].get("course_title") or p.get("target_course") or "Curso")[:80]
 	run_name = _new_run(status="Queued", current_operation=f"Na fila: {course_label}", parameters=p)
 
 	# The worker verifies every copied lesson against its current generation inputs.
-	if reuse_from_run and (frappe.db.get_value("Trivia Sync Run", reuse_from_run, "owner") == frappe.session.user
-		or ("System Manager" in frappe.get_roles() and frappe.db.exists("Trivia Sync Run", reuse_from_run))
-	):
+	if reuse_from_run:
 		prior_lessons = {
 			key: lesson
 			for key, lesson in (load_run_checkpoint(reuse_from_run).get("lessons") or {}).items()
@@ -1285,20 +1681,22 @@ def start_course_generation(
 def resume_course_generation(run_name: str) -> dict[str, Any]:
 	"""Retoma uma geração em Falha reaproveitando parâmetros e aulas salvas no MariaDB (ou cache Redis)."""
 	_require_course_role()
-	row = frappe.db.get_value("Trivia Sync Run", run_name, ["status", "owner"], as_dict=True)
-	if not row:
-		frappe.throw(f"Execução {run_name} não encontrada.")
-	if row.owner != frappe.session.user and "System Manager" not in frappe.get_roles():
-		frappe.throw("Apenas o autor da execução ou um System Manager pode retomá-la.")
+	row = _course_run(run_name, lock=True)
 	if row.status == "Error":
 		frappe.throw(
 			"Esta execução terminou com Erro irrecuperável. Use 'Editar ementa salva' para corrigir os parâmetros."
 		)
+	if row.status == "Blocked":
+		frappe.throw("Edite a ementa salva e pesquise novamente para resolver as lacunas de evidência.")
 	if row.status != "Failed":
 		frappe.throw("Só é possível retomar execuções com status Failed (Falha retomável).")
 
 	cache = frappe.cache()
 	params = load_run_parameters(run_name) or cache.get_value(_payload_key(run_name))
+	if params and params.get("course_phase") == "plan":
+		frappe.db.set_value("Trivia Sync Run", run_name, "status", "Queued", update_modified=False)
+		frappe.db.commit()
+		return _dispatch_course_plan(run_name, params)
 	if not params or not isinstance(params, dict) or not params.get("blueprint"):
 		# Mark legacy pre-durable run explicitly as Error so the UI stops offering a dead Resume button
 		record_run_outcome_on_failure(
@@ -1339,13 +1737,19 @@ def resume_course_generation(run_name: str) -> dict[str, Any]:
 def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
 	"""Return saved blueprint + options from a Trivia Sync Run so the teacher can edit & reuse work in the modal."""
 	_require_course_role()
-	if not run_name or not frappe.db.exists("Trivia Sync Run", run_name):
-		frappe.throw(f"Execução {run_name} não encontrada.")
+	_course_run(run_name)
 	params = load_run_parameters(run_name) or frappe.cache().get_value(_payload_key(run_name)) or {}
 	if not params or not params.get("blueprint"):
 		frappe.throw("Esta execução não possui uma ementa salva no banco para reabrir.")
 	ckpt = load_run_checkpoint(run_name)
 	saved_lessons = ckpt.get("lessons") or {}
+	evidence = None
+	if params.get("evidence_id"):
+		snapshot = athena_research.load_snapshot(
+			params["evidence_id"], owner=params.get("evidence_owner") or params["owner_user"],
+			kind="course", subject=params.get("research_run") or run_name,
+		)
+		evidence = athena_research.citation_summary(snapshot)
 	return {
 		"run_name": run_name,
 		"blueprint": params["blueprint"],
@@ -1357,20 +1761,21 @@ def get_saved_course_blueprint(run_name: str) -> dict[str, Any]:
 		"use_teacher_materials": 1 if params.get("use_teacher_materials", True) else 0,
 		"include_quiz": 1 if params.get("include_quiz", True) else 0,
 		"cached_lessons_count": len(saved_lessons),
+		"bank_candidates": params.get("bank_candidates") or [],
+		"model": params.get("model"),
+		"research_run": run_name if params.get("research_options") else None,
+		"research_options": _read_course_research_options(params) if params.get("research_options") else None,
+		"evidence": evidence,
+		"gaps": params.get("gaps") or (
+			["A pesquisa da ementa ainda precisa ser concluída."] if params.get("research_options") and not evidence else []
+		),
 	}
 
 
 @whitelist()
 def get_course_run_status(run_name: str) -> dict[str, Any]:
 	_require_course_role()
-	row = frappe.db.get_value(
-		"Trivia Sync Run",
-		run_name,
-		["name", "status", "current_operation", "records_created", "error_log"],
-		as_dict=True,
-	)
-	if not row:
-		frappe.throw(f"Execução {run_name} não encontrada.")
+	row = _course_run(run_name)
 	row["error_log"] = (row.get("error_log") or "")[-2000:]
 	return row
 
@@ -1386,6 +1791,7 @@ def create_course_from_blueprint(
 	include_quiz: bool = True,
 	owner_user: str | None = None,
 	force: bool = False,
+	research_run: str | None = None,
 ) -> dict[str, Any]:
 	"""Versão síncrona (testes, bench console, CLI). Para a UI use start_course_generation."""
 	_require_course_role()
@@ -1399,6 +1805,7 @@ def create_course_from_blueprint(
 		use_teacher_materials,
 		include_quiz,
 		owner_user,
+		research_run,
 	)
 	_guard_duplicates(p, force)
 	run_name = _new_run(status="Running", current_operation="Gerando curso (síncrono)...", parameters=p)

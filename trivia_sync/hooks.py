@@ -66,6 +66,7 @@ fixtures = [
 					"LMS Question-trivia_ai_topics",
 					"LMS Question-trivia_ai_model",
 					"LMS Question-trivia_ai_enriched_at",
+					"LMS Question-trivia_athena_evidence",
 					"LMS Question-trivia_detected_option_count",
 					"LMS Question-trivia_source_url",
 					"LMS Question-trivia_source_license",
@@ -73,6 +74,7 @@ fixtures = [
 					"LMS Question-trivia_source_authors",
 					"LMS Question-trivia_sync_hash",
 					"LMS Question-trivia_raw_payload",
+					"Course Lesson-trivia_athena_evidence",
 				],
 			]
 		],
@@ -151,7 +153,7 @@ app_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",
 	"/assets/trivia_sync/js/math_renderer.js?v=2",
 	"/assets/trivia_sync/js/exam_importer.js",
-	"/assets/trivia_sync/js/course_builder.js?v=3",
+	"/assets/trivia_sync/js/course_builder.js?v=4",
 ]
 web_include_js = [
 	"/assets/trivia_sync/js/lms_whitelabel.js?v=1",

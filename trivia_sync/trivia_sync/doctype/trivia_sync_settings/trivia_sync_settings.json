@@ -50,6 +50,8 @@
     "ai_omniroute_base_url",
     "ai_omniroute_api_key",
     "ai_omniroute_model",
+    "ai_legal_research_enabled",
+    "ai_legal_brave_api_key",
     "ai_base_url",
     "ai_api_key",
     "ai_model",
@@ -334,6 +336,20 @@
       "label": "Modelo do OmniRoute",
       "depends_on": "eval:doc.ai_backend=='OmniRoute'",
       "description": "Selecione ou informe um modelo exposto em /v1/models do OmniRoute."
+    },
+    {
+      "fieldname": "ai_legal_research_enabled",
+      "fieldtype": "Check",
+      "label": "Pesquisa jurídica da Athena (piloto)",
+      "default": "0",
+      "description": "Usar fontes oficiais em questões e cursos. Os resultados jurídicos passam por validação editorial."
+    },
+    {
+      "fieldname": "ai_legal_brave_api_key",
+      "fieldtype": "Password",
+      "label": "Chave Brave Search (opcional)",
+      "depends_on": "eval:doc.ai_legal_research_enabled",
+      "description": "Complementa a descoberta de publicações oficiais."
     },
     {
       "fieldname": "ai_base_url",

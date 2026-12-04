@@ -11,7 +11,8 @@
 			if (!d || frm.is_new() || !canManage()) return;
 
 			const hasParams = Boolean(d.parameters_json && d.parameters_json.trim() !== "{}" && d.parameters_json.trim() !== "null");
-			const canResume =
+			const courseNeedsEvidence = d.operation === "Create LMS Course" && d.status === "Blocked";
+			const canResume = !courseNeedsEvidence &&
 				["Failed", "Partial", "Blocked"].includes(d.status) &&
 				(Boolean(d.resumable) || hasParams || Boolean(d.resume_operation));
 
@@ -28,6 +29,10 @@
 				frm.dashboard.set_headline_alert(
 					__("Erro irrecuperável · Os parâmetros ou premissas impedem a retomada direta. Verifique o Error Log abaixo."),
 					"red"
+				);
+			} else if (courseNeedsEvidence) {
+				frm.dashboard.set_headline_alert(
+					__("Edite a ementa salva e pesquise novamente para resolver as lacunas de evidência."), "orange"
 				);
 			} else if (d.status === "Partial" || d.status === "Blocked") {
 				frm.dashboard.set_headline_alert(

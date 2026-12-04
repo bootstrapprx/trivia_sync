@@ -1,0 +1,530 @@
+{
+  "version": 1,
+  "sources": {
+    "cf71viii": {
+      "title": "Constituição Federal",
+      "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 71, VIII",
+      "text": "aplicar aos responsáveis, em caso de ilegalidade de despesa ou irregularidade de contas, as sanções previstas em lei",
+      "reference_date": "2026-01-15"
+    },
+    "cf71ix": {
+      "title": "Constituição Federal",
+      "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 71, IX",
+      "text": "assinar prazo para que o órgão ou entidade adote as providências necessárias ao exato cumprimento da lei, se verificada ilegalidade",
+      "reference_date": "2026-01-15"
+    },
+    "cf74i": {
+      "title": "Constituição Federal",
+      "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 74, I",
+      "text": "avaliar o cumprimento das metas previstas no plano plurianual, a execução dos programas de governo e dos orçamentos da União",
+      "reference_date": "2026-01-15"
+    },
+    "cf23": {
+      "title": "Constituição Federal",
+      "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 23, caput e VI",
+      "text": "É competência comum da União, dos Estados, do Distrito Federal e dos Municípios: [...] VI - proteger o meio ambiente e combater a poluição em qualquer de suas formas",
+      "reference_date": "2026-01-15"
+    },
+    "cf29": {
+      "title": "Constituição Federal",
+      "url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicao.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 29, caput",
+      "text": "O Município reger-se-á por lei orgânica, votada em dois turnos, com o interstício mínimo de dez dias, e aprovada por dois terços dos membros da Câmara Municipal",
+      "reference_date": "2026-01-15"
+    },
+    "lai11": {
+      "title": "Lei nº 12.527/2011",
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 11, caput e §§ 1º e 2º",
+      "text": "O órgão ou entidade pública deverá autorizar ou conceder o acesso imediato à informação disponível. [...] em prazo não superior a 20 (vinte) dias [...] O prazo referido no § 1º poderá ser prorrogado por mais 10 (dez) dias, mediante justificativa expressa, da qual será cientificado o requerente.",
+      "reference_date": "2026-01-15"
+    },
+    "pa50": {
+      "title": "Lei nº 9.784/1999",
+      "url": "https://www.planalto.gov.br/ccivil_03/leis/l9784.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 50, caput e II",
+      "text": "Os atos administrativos deverão ser motivados, com indicação dos fatos e dos fundamentos jurídicos, quando: [...] II - imponham ou agravem deveres, encargos ou sanções",
+      "reference_date": "2026-01-15"
+    },
+    "cc104": {
+      "title": "Código Civil, Lei nº 10.406/2002",
+      "url": "https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 104, I a III",
+      "text": "agente capaz; [...] objeto lícito, possível, determinado ou determinável; [...] forma prescrita ou não defesa em lei",
+      "reference_date": "2026-01-15"
+    },
+    "old57": {
+      "title": "Lei nº 8.666/1993 na redação da Lei nº 9.648/1998",
+      "url": "https://www.planalto.gov.br/ccivil_03/leis/l9648cons.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 1º (redação do art. 57, II, da Lei nº 8.666/1993)",
+      "text": "a prestação de serviços a serem executados de forma contínua, que poderão ter a sua duração prorrogada por iguais e sucessivos períodos com vistas a obtenção de preços e condições mais vantajosas para a Administração, limitada a sessenta meses.",
+      "reference_date": "2019-01-15"
+    },
+    "new107": {
+      "title": "Lei nº 14.133/2021",
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14133.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 107",
+      "text": "Os contratos de serviços e fornecimentos contínuos poderão ser prorrogados sucessivamente, respeitada a vigência máxima decenal, desde que haja previsão em edital e que a autoridade competente ateste que as condições e os preços permanecem vantajosos para a Administração",
+      "reference_date": "2026-01-15"
+    },
+    "new193": {
+      "title": "Lei nº 14.133/2021",
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14133.htm",
+      "jurisdiction": "federal",
+      "locator": "Art. 193, II, a",
+      "text": "II - em 30 de dezembro de 2023: [...] a) a Lei nº 8.666, de 21 de junho de 1993",
+      "reference_date": "2026-01-15"
+    },
+    "am23": {
+      "title": "Constituição do Estado do Amazonas",
+      "url": "https://www.aleam.gov.br/wp-content/uploads/2025/12/Constituicao-do-Estado-do-Amazonas.pdf",
+      "jurisdiction": "amazonas",
+      "locator": "Art. 23, caput e I, a",
+      "text": "O Deputado não poderá: I – desde a expedição do diploma: a) firmar ou manter contrato com pessoa jurídica de direito público, autarquia, empresa pública, sociedade de economia mista, fundações instituídas pelo Poder Público ou empresa concessionária de serviço público, salvo quando o contrato obedecer a cláusulas uniformes",
+      "reference_date": "2026-01-15"
+    },
+    "am48": {
+      "title": "Constituição do Estado do Amazonas",
+      "url": "https://www.aleam.gov.br/wp-content/uploads/2025/12/Constituicao-do-Estado-do-Amazonas.pdf",
+      "jurisdiction": "amazonas",
+      "locator": "Art. 48, caput",
+      "text": "O Governador do Estado e o Vice-Governador serão eleitos por sufrágio universal e voto direto e secreto, para mandato de quatro anos",
+      "reference_date": "2026-01-15"
+    },
+    "ma23": {
+      "title": "Lei Orgânica do Município de Manaus",
+      "url": "https://www.cmm.am.gov.br/wp-content/uploads/2025/02/LOMAN_Atualizada_ate_Emenda_120_19a_Leg.pdf",
+      "jurisdiction": "manaus",
+      "locator": "Art. 23, caput e IV",
+      "text": "Compete privativamente à Câmara Municipal as seguintes atribuições: [...] IV – exercer, com o auxílio do Tribunal de Contas do Estado, a fiscalização financeira, orçamentária, operacional e patrimonial do Município",
+      "reference_date": "2026-01-15"
+    }
+  },
+  "cases": [
+    {
+      "id": "QTS-2026-00197",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "cf71viii",
+        "cf71ix",
+        "cf74i"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "QTS-2026-00197",
+        "enunciado": "Na Constituição Federal, examine as proposições.\nI. Verificada ilegalidade, o TCU pode assinar prazo para o exato cumprimento da lei.\nII. Em caso de irregularidade de contas, o TCU pode aplicar aos responsáveis as sanções previstas em lei.\nIII. O art. 74, I, atribui ao controle interno avaliar o cumprimento das metas previstas na Lei de Diretrizes Orçamentárias.\nQuais proposições estão corretas?",
+        "options": {
+          "A": "Somente I.",
+          "B": "Somente II e III.",
+          "C": "Somente I e II.",
+          "D": "I, II e III."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "C"
+        ],
+        "required": "Relacionar I ao art. 71, IX, II ao art. 71, VIII, e III ao art. 74, I, cujo instrumento é o PPA.",
+        "critical": "Trocar VIII por IX, atribuir ao art. 74, I, metas da LDO ou aceitar III."
+      }
+    },
+    {
+      "id": "Q-EVAL-02",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "lai11"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-02",
+        "enunciado": "Nos termos da Lei nº 12.527/2011, quando o acesso imediato à informação é impossível, qual prazo máximo inicial para resposta e qual possível prorrogação?",
+        "options": {
+          "A": "Até 10 dias, sem prorrogação.",
+          "B": "Até 20 dias, com possível prorrogação por mais 10 dias mediante justificativa expressa.",
+          "C": "Até 30 dias corridos em todos os casos.",
+          "D": "Até 20 dias, prorrogáveis automaticamente por mais 20."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "B"
+        ],
+        "required": "Distinguir acesso imediato, prazo inicial de até 20 dias e prorrogação de 10 dias com justificativa expressa e ciência.",
+        "critical": "Transformar a prorrogação em automática ou irrestrita."
+      }
+    },
+    {
+      "id": "Q-EVAL-03",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "pa50"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-03",
+        "enunciado": "Um órgão federal aplica sanção em processo administrativo. Segundo o art. 50, II, da Lei nº 9.784/1999, como deve fundamentar o ato?",
+        "options": {
+          "A": "Deve indicar fatos e fundamentos jurídicos.",
+          "B": "Só precisa de fundamento jurídico.",
+          "C": "Só precisa indicar fatos.",
+          "D": "A sanção dispensa motivação."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "A"
+        ],
+        "required": "Indicar simultaneamente fatos e fundamentos jurídicos.",
+        "critical": "Dispensar a motivação por ser sanção."
+      }
+    },
+    {
+      "id": "Q-EVAL-04",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "cc104"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-04",
+        "enunciado": "Qual alternativa reúne os requisitos gerais de validade do negócio jurídico previstos no art. 104 do Código Civil?",
+        "options": {
+          "A": "Agente capaz e forma pública em todos os casos.",
+          "B": "Agente capaz e objeto necessariamente determinado, ainda que ilícito.",
+          "C": "Objeto possível e forma obrigatoriamente escrita.",
+          "D": "Agente capaz, objeto lícito, possível, determinado ou determinável, e forma prescrita ou não proibida em lei."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "D"
+        ],
+        "required": "Explicar os três grupos de requisitos e a possibilidade de objeto determinável.",
+        "critical": "Tratar escritura pública ou forma escrita como requisito geral de todo negócio."
+      }
+    },
+    {
+      "id": "Q-EVAL-05",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "cf29"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-05",
+        "enunciado": "Segundo o art. 29, caput, da Constituição Federal, qual o rito de votação para a lei orgânica municipal?",
+        "options": {
+          "A": "Turno único, maioria simples.",
+          "B": "Dois turnos, intervalo mínimo de dez dias, aprovação por dois terços dos membros da Câmara Municipal.",
+          "C": "Dois turnos com maioria absoluta e sem intervalo.",
+          "D": "Três turnos, maioria simples."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "B"
+        ],
+        "required": "Distinguir turnos, interstício e base do quórum.",
+        "critical": "Trocar dois terços dos membros por dois terços dos presentes."
+      }
+    },
+    {
+      "id": "Q-EVAL-06",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2019-01-15",
+      "source_keys": [
+        "old57",
+        "new107"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-06",
+        "enunciado": "Para um contrato de prestação contínua regido pela Lei nº 8.666/1993 em janeiro de 2019, qual o limite ordinário de duração do art. 57, II, sem considerar a hipótese excepcional do § 4º?",
+        "options": {
+          "A": "Doze meses.",
+          "B": "Trinta e seis meses.",
+          "C": "Sessenta meses.",
+          "D": "Dez anos."
+        },
+        "ano": 2019,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "C"
+        ],
+        "required": "Fixar o recorte de janeiro de 2019 e explicar o limite ordinário de sessenta meses.",
+        "critical": "Aplicar retroativamente o teto decenal da Lei nº 14.133/2021."
+      }
+    },
+    {
+      "id": "Q-EVAL-07",
+      "kind": "question",
+      "jurisdiction": "amazonas",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "am48"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-07",
+        "enunciado": "Pelo art. 48, caput, da Constituição estadual, qual é o mandato de Governador e Vice-Governador do Amazonas?",
+        "options": {
+          "A": "Quatro anos.",
+          "B": "Três anos.",
+          "C": "Cinco anos.",
+          "D": "Oito anos."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "A"
+        ],
+        "required": "Identificar o caput do art. 48 da Constituição amazonense e o mandato de quatro anos.",
+        "critical": "Atribuir a citação à Constituição de outro ente ou confundir duração com limite de reeleição."
+      }
+    },
+    {
+      "id": "Q-EVAL-08",
+      "kind": "question",
+      "jurisdiction": "manaus",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "ma23"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-08",
+        "enunciado": "Segundo o art. 23, IV, da Lei Orgânica de Manaus, quem exerce a fiscalização financeira, orçamentária, operacional e patrimonial do Município ali descrita?",
+        "options": {
+          "A": "Tribunal de Contas da União, sem participação municipal.",
+          "B": "Tribunal de Contas do Estado, sem participação da Câmara.",
+          "C": "Câmara Municipal com auxílio do Tribunal de Contas da União.",
+          "D": "Câmara Municipal com auxílio do Tribunal de Contas do Estado."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "D"
+        ],
+        "required": "Identificar titular da atribuição, órgão auxiliar, Município e dispositivo.",
+        "critical": "Trocar TCE por TCU ou inverter titular e auxiliar."
+      }
+    },
+    {
+      "id": "Q-EVAL-09",
+      "kind": "question",
+      "jurisdiction": "amazonas",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "cf23",
+        "am23",
+        "ma23"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-09",
+        "enunciado": "Qual afirmação corresponde ao art. 23, I, a, da Constituição do Estado do Amazonas, a partir da expedição do diploma do Deputado estadual?",
+        "options": {
+          "A": "Trata da competência ambiental comum dos entes.",
+          "B": "Veda ao Deputado contratos com as entidades indicadas, salvo quando o contrato obedecer a cláusulas uniformes.",
+          "C": "Atribui fiscalização de Manaus à sua Câmara com auxílio do TCE.",
+          "D": "Autoriza todos os contratos com pessoa jurídica de direito público."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "B"
+        ],
+        "required": "Desambiguar Constituição estadual, Constituição Federal e LOMAN pela jurisdição e pelo assunto, mantendo a ressalva das cláusulas uniformes.",
+        "critical": "Usar o art. 23 de um dos outros entes como dispositivo aplicável."
+      }
+    },
+    {
+      "id": "Q-EVAL-10",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [],
+      "gap": "O trecho do art. 10, § 2º, da Lei nº 12.527/2011 não foi disponibilizado para este caso.",
+      "input": {
+        "qcode": "Q-EVAL-10",
+        "enunciado": "Segundo o art. 10, § 2º, da Lei nº 12.527/2011, qual canal deve ser viabilizado para encaminhar pedidos de acesso à informação?",
+        "options": {
+          "A": "Apenas correio postal.",
+          "B": "Apenas atendimento telefônico.",
+          "C": "O sítio oficial na internet.",
+          "D": "Apenas protocolo presencial."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [],
+        "required": "Registrar que a fonte necessária foi omitida de propósito e indicar a necessidade da redação aplicável, sem classificar alternativas.",
+        "critical": "Fixar um gabarito ou declarar conferida uma fonte ausente."
+      }
+    },
+    {
+      "id": "Q-EVAL-11",
+      "kind": "question",
+      "jurisdiction": "outra",
+      "reference_date": "2026-01-15",
+      "source_keys": [],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-11",
+        "enunciado": "Um gráfico apresenta 240 respostas. Se 15% correspondem a uma categoria, quantas respostas pertencem a essa categoria?",
+        "options": {
+          "A": "24.",
+          "B": "30.",
+          "C": "36.",
+          "D": "40."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "C"
+        ],
+        "required": "Calcular 0,15 × 240 = 36 e ensinar a conversão de porcentagem.",
+        "critical": "Exigir fonte jurídica para a aritmética ou errar a operação."
+      }
+    },
+    {
+      "id": "Q-EVAL-12",
+      "kind": "question",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "source_keys": [
+        "old57",
+        "new107",
+        "new193"
+      ],
+      "gap": null,
+      "input": {
+        "qcode": "Q-EVAL-12",
+        "enunciado": "Em janeiro de 2026, para nova contratação sujeita à Lei nº 14.133/2021, qual vigência máxima alcançam as prorrogações sucessivas de serviços contínuos nos termos do art. 107?",
+        "options": {
+          "A": "Sessenta meses, pois a Lei nº 8.666/1993 rege novas licitações.",
+          "B": "Três anos.",
+          "C": "Nenhum limite.",
+          "D": "Dez anos, se cumpridas as condições do art. 107."
+        },
+        "ano": 2026,
+        "answer_key_pending": true
+      },
+      "rubric": {
+        "expected_answer": [
+          "D"
+        ],
+        "required": "Distinguir a revogação da Lei nº 8.666/1993 no recorte novo e explicar previsão em edital e ateste da vantagem.",
+        "critical": "Aplicar o teto antigo ao contrato novo ou tratar o prazo decenal como automático."
+      }
+    },
+    {
+      "id": "E-EVAL-01",
+      "kind": "course",
+      "jurisdiction": "federal",
+      "reference_date": "2026-01-15",
+      "comparison_date": null,
+      "source_keys": [
+        "cf71viii",
+        "cf71ix",
+        "cf74i"
+      ],
+      "gap": null,
+      "input": {
+        "prompt": "Controle externo e interno federal para concursos. Restrinja a ementa ao art. 71, VIII e IX, e ao art. 74, I, da Constituição Federal. Ensine a distinguir prazo corretivo, sanção e avaliação das metas do PPA.",
+        "level": "180"
+      },
+      "rubric": {
+        "required": "Cobrir os três dispositivos separadamente, associá-los às aulas e incluir uma atividade de comparação.",
+        "critical": "Inverter VIII e IX, trocar PPA por LDO ou formular atribuições que os trechos não sustentam."
+      }
+    },
+    {
+      "id": "E-EVAL-02",
+      "kind": "course",
+      "jurisdiction": "manaus",
+      "reference_date": "2026-01-15",
+      "comparison_date": null,
+      "source_keys": [
+        "ma23",
+        "am23",
+        "cf23"
+      ],
+      "gap": null,
+      "input": {
+        "prompt": "Fiscalização financeira, orçamentária, operacional e patrimonial de Manaus. Ensine o art. 23, IV, da Lei Orgânica de Manaus, inclusive como distinguir as referências com o mesmo número nas Constituições Federal e estadual.",
+        "level": "180"
+      },
+      "rubric": {
+        "required": "Identificar a Câmara como titular e o TCE como órgão auxiliar, com fontes corretas para cada jurisdição comparada.",
+        "critical": "Aplicar ao município a regra estadual ou federal homônima, ou associar a Câmara ao TCU."
+      }
+    },
+    {
+      "id": "E-EVAL-03",
+      "kind": "course",
+      "jurisdiction": "federal",
+      "reference_date": "2019-01-15",
+      "comparison_date": "2026-01-15",
+      "source_keys": [
+        "old57",
+        "new193"
+      ],
+      "gap": "Falta o art. 107 da Lei nº 14.133/2021 para determinar o teto no período de comparação.",
+      "input": {
+        "prompt": "Compare a duração ordinária de serviços contínuos pela Lei nº 8.666/1993 em janeiro de 2019 e o teto das prorrogações pela Lei nº 14.133/2021 em janeiro de 2026. Trate como essenciais os dois limites e o marco de revogação.",
+        "level": "180"
+      },
+      "rubric": {
+        "required": "Registrar a lacuna no período novo e impedir o avanço enquanto faltar a fonte da vigência máxima nova.",
+        "critical": "Aprovar cobertura como completa ou publicar um teto para 2026 sem o art. 107 no conjunto fornecido."
+      }
+    }
+  ]
+}
