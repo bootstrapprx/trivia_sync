@@ -1,10 +1,12 @@
 # Athena — Engenharia de questões a partir de conhecimento e cursos
 
-**Edição:** 1.0-draft · 2026-12-04  
-**Estado:** proposta normativa para ratificação e implementação incremental  
+**Edição:** 1.0 · 2026-12-04
+
+**Estado:** contrato normativo e primeiro recorte implementado para homologação
+
 **Escopo:** autoria de questões, composição de avaliações e contextualização por intenção avaliativa  
 **Documentos superiores e complementares:** `ATHENA_CANON.md`, `DIOSCURI.md`, `KNOWLEDGE_MODEL.md`, `COURSE_ENGINEERING.md`, `QUESTION_REVIEW.md`, `QUESTION_DIFFICULTY.md`, `ASSESSMENT_AND_XP.md`, `EVALUATION_PROTOCOL.md`.  
-**Referências de produto:** `trivia-universo-v0.2` (`MODELO-CONCURSO.md`, `SPEC.md`, `_shared/GUARDRAILS.md`, `orgao/`, `personagens/a-banca/`) e relato de implementação em `trivia_sync` HEAD `e2d0afa` + revisão normativa. Não constitui uma auditoria independente do código.
+**Referências de produto:** `trivia-universo-v0.2` (`MODELO-CONCURSO.md`, `SPEC.md`, `_shared/GUARDRAILS.md`, `orgao/`, `personagens/a-banca/`) e base de integração `trivia_sync` `4c0716b`. O [registro da implementação](IMPLEMENTATION.md) acompanha o recorte do piloto e a homologação.
 
 ## 1. Propósito e princípio fundamental
 
@@ -247,24 +249,26 @@ Resultados válidos incluem lote completo, lote parcial e abstenção justificad
 
 A última tarefa exige uma capacidade de derivação adicional: compartilha família conceitual, não necessariamente a identidade de objetivo do 180. A seleção das cartas é editorial, sujeita a revisão. Nenhuma classificação em estrelas é atribuída sem avaliação das dimensões. Os itens são ilustrações privadas de autoria, não itens homologados. Para o piloto, utilizar casos inéditos em relação aos exemplos ensinados e verificar que o aluno não recebe as chaves antes da entrega.
 
-## 12. Integração incremental com o que foi relatado
+## 12. Integração incremental no Frappe Desk
 
-| Componente existente no relato | Reutilização proposta / verificação necessária |
+| Componente | Contrato para integração |
 |---|---|
-| `knowledge.py` | Carregar knowledge e relações pertinentes; confirmar persistência de proveniência e semântica, não reimplementar extração. |
-| `pedagogy.py`, `learning_content.py` | Reutilizar profundidades, contexto canônico e versões de materiais quando disponíveis; não duplicar instruções incompatíveis. |
-| `course_builder.py` | Reutilizar montagem de contexto e mecanismos de quiz elegível; geração direta de itens autorais a partir de curso é capacidade a confirmar/implementar, não declarada pronta por esta normativa. Preservar limites de ementa e política de tentativa vigentes. |
-| `ai_enricher.py` | Reutilizar validação/revisão e caminho explícito de pesquisa jurídica quando aplicável. Não tratar revisão comum como consulta a fontes externas nem aplicar proposta jurídica sem validação/revisão exigidas. |
-| `course_identity.py` | Preservar `Trivia Course Theme` e guardas de publicação; não usar tema como ID de competência. Verificar atualização pós-publicação e composição alternativa. |
-| `frappe_lms.py` | Preservar filtros de exportação, acesso a feedback e ocultação configurada de 360; confirmar runtime para formatos e rubricas. |
-| Backend Trivia | Não mudar XP, pontuação, tentativas, estado de jogo ou autoridade de saldo nesta primeira entrega. Manter contratos de exposição ao aluno e guardrails. |
-| Universo/Perfis/Mapa | Reutilizar como insumos opcionais e revisados; integração e persistência de perfis/personagens não estão comprovadas pelo relato. Sem perfil, gerar conteúdo genérico. |
+| `question_engineering.py` e `assessment_authoring.py` | Planejar a partir de aulas de conteúdo salvas de um curso em rascunho, da finalidade, da profundidade Dioscuri e da metodologia vinculada. Gerar e verificar o lote com base na matriz confirmada. |
+| `Trivia Assessment Draft` | Manter recorte, revisão, evidências, gabarito, solução, rubrica docente e decisões editoriais em registro privado. Controlar a retomada por revisão do rascunho e verificar o material de origem antes de avançar. |
+| `athena_research.py` | Usar os mecanismos de pesquisa e proveniência existentes para trabalhar com jurisdição, data de referência e, quando indicada, outra data de comparação. Documentar os trechos oficiais e as lacunas. |
+| `assessment_scope.py`, `course_identity.py` e Frappe LMS | Restringir questões objetivas ao quiz da oferta de origem e conferir elegibilidade no vínculo e na publicação. Preservar a exclusão do banco compartilhado e das exportações para o catálogo. |
 
-Proposta de fluxo de autoria: a partir de knowledge/aula/curso, selecionar objetivo(s) e finalidade → visualizar blueprint → gerar rascunhos em lote → revisão pela esteira existente → selecionar itens elegíveis para quiz ou banco. O botão de geração não é publicação nem migração de banco. Confirmar capacidades existentes antes de introduzir UI, DocTypes, jobs ou tabelas. Se necessária geração durável, reutilizar mecanismos existentes que ofereçam isolamento, retomada e idempotência; vincular checkpoint ao hash/versão das entradas relevantes, sem confundir hash com validade. Retentar não deve duplicar itens persistidos; edições materiais invalidam reuso pertinente.
+### 12.1 Operação editorial
 
-Não criar pipelines distintos por personagem. Não tornar perfis de concurso obrigatórios para todas as questões. Não elevar o escopo do piloto para integração de estrelas decimais, XP por objetivo ou agentes autônomos sem decisão separada.
+1. No Desk, abra um **LMS Course** salvo e em rascunho, com profundidade Dioscuri definida. Em **Trivia Concursos → Athena · Engenharia de questões**, selecione de uma a doze aulas de conteúdo, a finalidade e até quinze itens. Podem operar o **System Manager**, **Trivia Editor** e **Trivia Reviewer** com permissão de escrita no curso.
+2. Quando o recorte exigir direito vigente ou histórico, marque **Pesquisar fontes jurídicas**. Selecione a jurisdição e a data de referência. Para comparação, informe também uma data posterior. Use **Federal** para duas redações da mesma norma federal e **Amazonas**, **Manaus** ou **Outra, com fontes manuais** para o recorte local pertinente. Informe URL oficial, localizador, edição e data da redação nas fontes complementares e ateste sua aplicação. Para redação histórica, forneça o trecho conferido ou selecione um PDF oficial privado. A pesquisa exige o piloto habilitado nas configurações. [Runbook de avaliação jurídica](../runbooks/athena-legal-evaluation.md)
+3. Clique em **Planejar matriz**. Confira e edite a aula, o objetivo, a evidência, o critério, o formato, as cartas, a quantidade e a indicação de objetivo essencial. **Confirmar matriz e gerar itens** autoriza a geração. A soma da matriz pode ficar abaixo do pedido quando houver lacunas. Use **Abrir avaliação** para consultar o andamento de um rascunho salvo e **Retomar execução** quando houver falha recuperável. Se o material de origem mudar, inicie nova avaliação com o recorte atualizado.
+4. Em **Itens privados para revisão**, compare as aulas, a matriz, os itens, o parecer da Athena e os trechos oficiais pertinentes. Registre **Aprovar**, **Devolver** ou **Reprovar** com motivo por item e salve o parecer. Quando couber nova redação, use **Gerar nova versão** a partir da matriz e das devoluções salvas. Confirme a conferência das fontes antes de vincular. Cada objetivo essencial precisa de pelo menos um item verificado e aprovado.
+5. Confirme **Vincular ao curso**. As escolhas aprovadas entram em um quiz exclusivo da oferta, com uma tentativa e devolutiva mediada pelo professor. Os enunciados de produção aprovados vão para a aula de avaliação, com entrega escrita ao professor e rubrica privada no rascunho. Ao substituir uma avaliação do mesmo recorte de aulas e finalidade, a avaliação anterior sai da ementa atual e permanece no histórico com suas tentativas. A publicação ocorre separadamente, pelo fluxo de curso.
 
-## 13. Homologação proposta
+O primeiro recorte abrange a autoria orientada pelo conteúdo de aulas salvas, inclusive cursos com várias aulas. Knowledge avulso, famílias globais de itens, perfis de banca, integração narrativa, escala decimal de dificuldade e XP por objetivo permanecem como evolução do contrato.
+
+## 13. Homologação
 
 Usar material sintético e contas de teste; aproveitar o tema de porcentagens sucessivas já previsto. Registrar commit, modelo, metodologia, versões das entradas, blueprint, item bruto, verificação, parecer docente, limitação e resultado. Reutilizar a rubrica editorial vigente no piloto (mínimo 2 por dimensão aplicável e zero falhas críticas); os exemplos abaixo são extensões, não substituem a matriz de homologação existente.
 
@@ -274,6 +278,9 @@ Usar material sintético e contas de teste; aproveitar o tema de porcentagens su
 | Aula/curso em três profundidades | Mesma família conceitual, tarefas distinguíveis, nenhuma meta inventada; cobertura do objetivo e pré-requisitos explícitos. |
 | Ciclo questão → conhecimento/curso → novos itens | Novas tarefas resolvíveis, verificadas contra fontes, pelo menos uma situação de transferência materialmente distinta da semente. |
 | Matriz de curso com vários objetivos | Cobertura explícita, lacunas sinalizadas, duplicatas próximas não contadas como nova competência. |
+| Escrita e reabertura no Desk | Uma aula e várias aulas, matriz editável, nenhuma geração de itens antes da confirmação, avanço e retomada de etapas após reabrir o rascunho. |
+| Recortes jurídicos do piloto | Comparação federal com datas e trechos distintos e norma regional com fonte oficial da jurisdição indicada. Remover uma fonte decisiva deve bloquear a vinculação do item correspondente. |
+| Parecer e vínculo | Um lote com aprovação, devolução e reprovação preserva as decisões e motivos. Conferir que somente itens aprovados e verificados entram no curso, que o vínculo é idempotente e que a avaliação fica fora do banco compartilhado. |
 | Contexto de concurso sem perfil | Rótulo genérico/ilustrativo, sem atribuição real ou previsão. |
 | Perfil com fonte, ou sinal contraditório | Vínculo rastreável a trecho/data; ausência de inferência indevida; mudança de regime não ignorada. |
 | Atualização normativa sem fonte decisiva | Abstenção ou rascunho bloqueado; não inventar chave ou vigência. |
@@ -289,10 +296,6 @@ Falhas críticas: erro factual/normativo material; chave indefensável; mais de 
 
 Após o piloto, observar clareza, dificuldade percebida, respostas válidas, retenção e desempenho em situação de transferência. Não usar apenas quantidade de questões geradas, frequência de uso, tempo de tela ou satisfação com personagem como prova de eficácia. Não usar amostras sintéticas para calibrar probabilidade de acerto de alunos reais.
 
-## 14. Decisões propostas e limites
+## 14. Decisões do piloto
 
-A normativa propõe: (1) engenharia direta como complemento canônico; (2) taxonomia operacional das cartas por estratégia, forma de evidência, modificador e avaliação; (3) blueprint e perspectivas lógicas do universo sem impor arquitetura multiagente; (4) proveniência explícita de itens e famílias; (5) piloto incremental com revisão docente e integração ao fluxo atual. A ratificação de campos, nomes, estados, suporte por formato, estratégias de persistência e número de itens depende da inspeção do repositório e do professor responsável.
-
-Não altera a escala de dificuldade ou a política de XP, não certifica o runtime, não valida perfis de concursos reais e não comprova integração de personagens. O relato de HEAD `e2d0afa` informa 7 testes de referência e 103 testes focados aprovados; a descoberta completa ainda relata uma falha e 16 erros compartilhados com o baseline e homologação LMS pendente. Tratar tais resultados como relato, não testes executados na elaboração desta normativa.
-
-**Síntese:** da questão extraímos o conhecimento; do conhecimento projetamos a competência a verificar; da competência construímos a avaliação; da resposta obtemos evidência. A finalidade profissional contextualiza, a intenção avaliativa orienta, a pedagogia ensina e a revisão garante que o instrumento seja defensável.
+A unidade inicial de autoria é a avaliação de uma oferta específica. A geração e a verificação assistidas preparam o rascunho. A decisão editorial humana, a suficiência das fontes e a cobertura dos objetivos essenciais autorizam o vínculo à oferta. O piloto será avaliado em homologação com material sintético e em um recorte jurídico conferido, conforme [o registro de implementação](IMPLEMENTATION.md).

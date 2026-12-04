@@ -1,0 +1,18 @@
+{
+ "autoname": "hash",
+ "doctype": "DocType",
+ "field_order": ["course", "status", "revision", "quiz", "lesson", "data_json"],
+ "fields": [
+  {"fieldname": "course", "fieldtype": "Link", "label": "Curso", "options": "LMS Course", "reqd": 1, "read_only": 1, "in_list_view": 1, "search_index": 1},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Estado", "options": "Planning\nMatrix\nGenerating\nReview\nFailed\nBlocked\nMaterialized\nSuperseded", "reqd": 1, "read_only": 1, "in_list_view": 1},
+  {"fieldname": "revision", "fieldtype": "Int", "label": "Revisão", "read_only": 1},
+  {"fieldname": "quiz", "fieldtype": "Link", "label": "Quiz", "options": "LMS Quiz", "read_only": 1, "no_copy": 1},
+  {"fieldname": "lesson", "fieldtype": "Link", "label": "Aula de avaliação", "options": "Course Lesson", "read_only": 1, "no_copy": 1},
+  {"fieldname": "data_json", "fieldtype": "Long Text", "label": "Registro editorial privado", "read_only": 1, "hidden": 1, "no_copy": 1}
+ ],
+ "module": "Trivia Sync",
+ "name": "Trivia Assessment Draft",
+ "permissions": [{"role": "System Manager", "read": 1}],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

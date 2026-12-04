@@ -9,6 +9,7 @@ import requests
 
 from trivia_sync.integrations.lms_questions import (
 	OPTION_LETTERS,
+	SHARED_QUESTION_FILTER,
 	strip_question_embeds,
 	strip_teacher_comment_embed,
 )
@@ -136,6 +137,7 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		rows = frappe.get_all(
 			"LMS Question",
 			filters={
+				**SHARED_QUESTION_FILTER,
 				"type": "Choices",
 				"trivia_status": "Ready",
 				"trivia_deprecated": 0,

@@ -24,6 +24,7 @@ from trivia_sync.integrations.background import (
 )
 from trivia_sync.integrations.lms_questions import (
 	MAX_TITLE_CHARS,
+	SHARED_QUESTION_FILTER,
 	apply_explanations_to_lms_question,
 	apply_formatted_options_to_lms_question,
 	compose_lms_question_html,
@@ -2381,6 +2382,8 @@ def apply_question_ai_review(
 		if not stored:
 			frappe.throw("A proposta jurídica expirou ou pertence a outra revisão. Gere uma nova proposta.")
 	doc = frappe.get_doc("LMS Question", question_name, **({"for_update": True} if stored else {}))
+	if getattr(doc, "trivia_assessment_quiz", None):
+		frappe.throw("Uma questão autoral aprovada é imutável.", frappe.PermissionError)
 	payload = _question_payload(doc, lock_supporting_text=bool(stored))
 	if stored:
 		from trivia_sync.integrations.athena_questions import question_revision
@@ -2505,7 +2508,7 @@ def enrich_questions_batch(
 	if question_names:
 		targets = list(dict.fromkeys(str(name) for name in question_names if name))[:batch_limit]
 	else:
-		query_filters = {"type": "Choices", **(filters or {})}
+		query_filters = {"type": "Choices", **(filters or {}), **SHARED_QUESTION_FILTER}
 		if mode in ("full", "explanations"):
 			query_filters.setdefault("trivia_answer_key_pending", 0)
 		if not force and mode == "difficulty":
@@ -2570,7 +2573,7 @@ def enrich_questions_batch(
 			run.current_operation = f"Analisando {result['processed'] + 1}/{len(targets)}: {name}"[:140]
 			try:
 				doc = frappe.get_doc("LMS Question", name)
-				payload = _question_payload(doc)
+				payload = {} if getattr(doc, "trivia_assessment_quiz", None) else _question_payload(doc)
 				if not payload.get("options"):
 					result["skipped"] += 1
 				elif _requires_question_research(settings, payload):
@@ -2807,6 +2810,8 @@ def get_question_deep_dive(question_name: str) -> dict[str, Any]:
 		frappe.throw("Questão não encontrada.", frappe.DoesNotExistError)
 
 	doc = frappe.get_doc("LMS Question", question_name)
+	if getattr(doc, "trivia_assessment_quiz", None):
+		frappe.throw("A questão autoral está disponível no quiz de origem.", frappe.PermissionError)
 	teacher_comment = getattr(doc, "trivia_general_explanation", None) or ""
 	if hasattr(frappe, "utils") and hasattr(frappe.utils, "sanitize_html"):
 		teacher_comment = frappe.utils.sanitize_html(teacher_comment)
@@ -2873,6 +2878,8 @@ def submit_student_reflection(question_name: str, student_answer: str) -> dict[s
 		frappe.throw("Questão não encontrada.", frappe.DoesNotExistError)
 
 	doc = frappe.get_doc("LMS Question", question_name)
+	if getattr(doc, "trivia_assessment_quiz", None):
+		frappe.throw("A questão autoral está disponível no quiz de origem.", frappe.PermissionError)
 	teacher_comment = str(getattr(doc, "trivia_general_explanation", None) or "").strip()
 	if not teacher_comment:
 		frappe.throw("Esta questão ainda não possui Comentário do Professor para correção.")

@@ -8,6 +8,8 @@ import frappe
 
 from trivia_sync.integrations.reconciliation import reconcile_question_classification
 
+SHARED_QUESTION_FILTER = {"trivia_assessment_quiz": ["is", "not set"]}
+
 OPTION_LETTERS = "ABCDEFGHIJ"
 
 _DEPRECATED_BANNER_RE = re.compile(r'<div class="trivia-deprecated-banner">[\s\S]*?</div>\s*', re.IGNORECASE)
@@ -279,11 +281,13 @@ def extract_lms_question_options(doc) -> tuple[dict[str, str], list[str], dict[s
 	return options, correct, explanations
 
 
-def is_course_quiz_question_eligible(doc) -> bool:
+def is_course_quiz_question_eligible(doc, *, quiz_name: str | None = None) -> bool:
+	scope = getattr(doc, "trivia_assessment_quiz", None)
 	if (
 		getattr(doc, "type", None) != "Choices"
 		or getattr(doc, "trivia_status", None) != "Ready"
 		or int(getattr(doc, "trivia_answer_key_pending", 0) or 0)
+		or (scope and scope != quiz_name)
 	):
 		return False
 	options, correct, _ = extract_lms_question_options(doc)

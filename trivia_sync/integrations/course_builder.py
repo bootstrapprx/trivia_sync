@@ -35,7 +35,11 @@ from trivia_sync.integrations.course_research import (
 	reference_html,
 	revalidate_blueprint,
 )
-from trivia_sync.integrations.lms_questions import is_course_quiz_question_eligible, strip_question_embeds
+from trivia_sync.integrations.lms_questions import (
+	SHARED_QUESTION_FILTER,
+	is_course_quiz_question_eligible,
+	strip_question_embeds,
+)
 from trivia_sync.integrations.pedagogy import (
 	EDITORIAL_GUIDANCE,
 	HISTORICAL_GUIDANCE,
@@ -343,6 +347,7 @@ def _find_related_bank_questions(
 	keywords = _extract_keywords(prompt)
 
 	base_filters: dict[str, Any] = {
+		**SHARED_QUESTION_FILTER,
 		"type": "Choices",
 		"trivia_status": "Ready",
 		"trivia_deprecated": ["!=", 1],
@@ -412,6 +417,7 @@ def _find_related_bank_questions(
 
 	if (
 		seed_doc is not None
+		and not getattr(seed_doc, "trivia_assessment_quiz", None)
 		and getattr(seed_doc, "trivia_status", None) == "Ready"
 		and getattr(seed_doc, "type", None) == "Choices"
 		and not int(getattr(seed_doc, "trivia_answer_key_pending", 0) or 0)
@@ -1077,6 +1083,8 @@ def _progress(run_name: str, percent: float, text: str) -> None:
 def _pedagogical_context(seed_doc, prompt: str, use_teacher_materials: bool) -> dict[str, Any]:
 	ctx: dict[str, Any] = {"orientacao_do_professor": str(prompt or "").strip()}
 	if seed_doc is not None:
+		if getattr(seed_doc, "trivia_assessment_quiz", None):
+			frappe.throw("Uma questão autoral da Athena não pode ser usada como questão-base de outro curso.")
 		evidence = _question_payload(seed_doc)
 		ctx["questao_referencia"] = {
 			"enunciado": evidence["enunciado"],

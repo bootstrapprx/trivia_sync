@@ -15,6 +15,7 @@ Athena é a camada de engenharia pedagógica do ecossistema educacional: reconst
 | [QUESTION_REVIEW.md](QUESTION_REVIEW.md) | Análise, correção e governança editorial | Especificação revisada |
 | [KNOWLEDGE_MODEL.md](KNOWLEDGE_MODEL.md) | Conceitos, objetivos, relações e proveniência | Contrato conceitual; extensões propostas |
 | [COURSE_ENGINEERING.md](COURSE_ENGINEERING.md) | Engenharia reversa e progressão curricular | Especificação consolidada |
+| [QUESTION_ENGINEERING.md](QUESTION_ENGINEERING.md) | Engenharia direta, matriz, autoria e revisão de avaliações | Contrato e operação do piloto no Desk, com homologação pendente |
 | [ASSESSMENT_AND_XP.md](ASSESSMENT_AND_XP.md) | Avaliação, evidência, domínio e recompensa | Política proposta; não atesta implementação |
 | [QUESTION_DIFFICULTY.md](QUESTION_DIFFICULTY.md) | Algoritmo de dificuldade de questões | Revisão candidata 2.0 |
 | [LESSON_DIFFICULTY_XP.md](LESSON_DIFFICULTY_XP.md) | Algoritmo de dificuldade de aulas e XP | Revisão candidata 0.2 |
@@ -29,11 +30,11 @@ Athena é a camada de engenharia pedagógica do ecossistema educacional: reconst
 - **Princípio**: orientação institucional consolidada nesta edição; a ratificação final pertence ao responsável pelo produto.
 - **Contrato proposto**: comportamento desejado, sujeito à confirmação e à implementação; não é descrição do runtime.
 - **Relatado**: comportamento descrito no documento *Athena Pedagogical Methodology*, sem nova inspeção independente do repositório.
-- **Verificado localmente**: somente os testes de referência desta entrega efetivamente executados; não equivale a teste Frappe, LMS ou produção.
+- **Verificado localmente**: teste ou inspeção efetivamente realizado com resultado registrado em `IMPLEMENTATION.md`. A homologação Frappe LMS tem evidência própria.
 - **Pendente**: evidência insuficiente para declarar a funcionalidade concluída.
 
 Em caso de conflito, o cânone orienta a intenção pedagógica; o documento especializado define o contrato do seu domínio; o registro de implementação descreve o estado observado/relatado. Uma política proposta não substitui automaticamente uma política já publicada para alunos. Divergências devem gerar decisão versionada, não ajustes silenciosos.
 
 ## Escopo e uso
 
-Esta edição não altera código, DocTypes, banco de dados, prompts em produção ou políticas de recompensa já vigentes. Não pressupõe uma reestruturação do `trivia_sync`. Os nomes de entidades conceituais não são declarações de que há DocTypes correspondentes. A documentação histórica não deve ser usada como prova de cobertura atual.
+Para operar o piloto de engenharia direta, use [Integração incremental no Frappe Desk](QUESTION_ENGINEERING.md#12-integração-incremental-no-frappe-desk). O [registro da implementação](IMPLEMENTATION.md) identifica o código de integração, os DocTypes efetivos, os limites do piloto e a verificação pendente.
