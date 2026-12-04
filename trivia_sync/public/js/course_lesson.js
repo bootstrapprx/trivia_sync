@@ -16,7 +16,19 @@
 						{ fieldname: "trivia_subject", fieldtype: "Link", options: "Trivia Subject", label: __("Filtro de matéria (opcional)") },
 						{ fieldname: "trivia_topic", fieldtype: "Link", options: "Trivia Topic", label: __("Filtro de tópico (opcional)") },
 						{ fieldname: "syllabus_topic", fieldtype: "Link", options: "Trivia Syllabus Topic", label: __("Filtro de item do edital (opcional)") },
-						{ fieldname: "methodology", fieldtype: "Link", options: "Trivia Methodology", label: __("Metodologia (opcional)") },
+						{
+							fieldname: "methodology",
+							fieldtype: "Link",
+							options: "Trivia Methodology",
+							label: __("Metodologia (opcional)"),
+							get_query: () => ({
+								filters: [
+									["Trivia Methodology", "active", "=", 1],
+									["Trivia Methodology", "activity_type", "=", "Lesson"],
+									["Trivia Methodology", "course_depth", "in", ["", dialog.get_value("level")]],
+								],
+							}),
+						},
 						{ fieldname: "prompt", fieldtype: "Small Text", label: __("Instruções adicionais para a Athena") },
 					],
 					primary_action_label: __("Gerar na aula"),

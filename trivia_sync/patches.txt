@@ -14,3 +14,4 @@ trivia_sync.patches.v0_6.backfill_lms_question_titles
 trivia_sync.patches.v0_6.backfill_deep_dive_embeds
 
 trivia_sync.patches.v0_6.seed_course_methodologies
+trivia_sync.patches.v0_6.seed_lesson_methodologies

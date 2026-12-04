@@ -140,3 +140,25 @@ class CourseIdentityTests(unittest.TestCase):
 			identity.validate_course_identity(legacy)
 			doc_data["trivia_revised_verification"] = "Critério: resolver 2 casos com justificativa"
 			identity.validate_course_identity(FakeDoc(doc_data))
+
+	def test_lesson_methodology_seeding_is_idempotent_and_non_default(self):
+		from unittest.mock import patch
+
+		from trivia_sync.patches.v0_6 import seed_lesson_methodologies as seed
+
+		rows = {"Athena · mais · Contraste concreto": {"title": "Athena · mais · Contraste concreto", "instructions": "Editado"}}
+
+		def create(data):
+			return SimpleNamespace(insert=lambda **kw: rows.update({data["title"]: data}))
+
+		with patch.object(seed, "frappe", SimpleNamespace(
+			db=SimpleNamespace(exists=lambda dt, name: isinstance(name, str) and name in rows),
+			get_doc=create,
+		)):
+			seed.execute()
+			seed.execute()
+		self.assertEqual(len(rows), len(seed.LESSON_TEMPLATES))
+		self.assertEqual(rows["Athena · mais · Contraste concreto"]["instructions"], "Editado")
+		inserted = [v for k, v in rows.items() if k != "Athena · mais · Contraste concreto"]
+		self.assertTrue(all(r["activity_type"] == "Lesson" and r["is_default"] == 0 for r in inserted))
+		self.assertEqual({r["course_depth"] for r in inserted}, {"mais", "180", "360"})
