@@ -226,6 +226,144 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			["QTS-2026-00213", "QTS-2026-00214"],
 		)
 
+	def test_course_pilot_queues_legal_blueprint_for_durable_research(self):
+		frappe = self.module.frappe
+		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)
+		with patch.object(frappe, "get_single", return_value=settings, create=True), patch.object(
+			self.module, "_new_run", return_value="RUN-PLAN"
+		) as new_run, patch.object(
+			self.module, "dispatch_background_job", return_value={"executor": "rq"},
+		) as dispatch:
+			result = self.module.plan_course_blueprint(
+				prompt="Compare a Lei nº 8.112 em 2001 e 2024.", jurisdiction="federal",
+				reference_date="2001-01-01", comparison_date="2024-01-01",
+			)
+		self.assertEqual(result["run"], "RUN-PLAN")
+		params = new_run.call_args.kwargs["parameters"]
+		self.assertEqual(params["course_phase"], "plan")
+		self.assertEqual(params["research_options"]["comparison_date"], "2024-01-01")
+		self.assertEqual(dispatch.call_args.kwargs["queue"], "long")
+
+	def test_course_plan_keeps_raw_manual_source_out_of_run_parameters(self):
+		frappe = self.module.frappe
+		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)
+		manual = [{"url": "https://normas.leg.br/", "text": "Trecho privado", "file": "FILE-ID"}]
+		with patch.object(frappe, "get_single", return_value=settings, create=True), patch.object(
+			self.module.athena_research, "_save_snapshot", return_value={"id": "PRIVATE-INPUTS"},
+		) as save_private, patch.object(
+			self.module, "_new_run", return_value="PLAN-2",
+		) as create_run, patch.object(self.module, "_dispatch_course_plan"):
+			self.module.plan_course_blueprint(prompt="Direito constitucional", manual_sources=manual)
+		params = create_run.call_args.kwargs["parameters"]
+		self.assertNotIn("Trecho privado", json.dumps(params))
+		self.assertNotIn("FILE-ID", json.dumps(params))
+		self.assertEqual(params["manual_sources_id"], "PRIVATE-INPUTS")
+		self.assertEqual(save_private.call_args.args[-1]["manual_sources"], manual)
+
+	def test_course_rolls_back_materialization_before_recording_post_write_failure(self):
+		frappe = self.module.frappe
+		check = []
+		def materialize(*args, **kwargs):
+			check.append("materialized")
+			return {"course_name": "COURSE-NEW", "records": 3}
+		db = types.SimpleNamespace(
+			set_value=lambda *args, **kwargs: None, commit=lambda: None, rollback=lambda: check.append("rolled back"),
+		)
+		params = {
+			"blueprint": {"chapters": [{"lessons": [{"title": "Aula 1"}]}]},
+			"prompt": "Matemática", "level": "180",
+		}
+		with patch.multiple(
+			frappe, db=db, cache=FakeCache, get_single=lambda name: FakeSettings(), create=True,
+		), patch.multiple(
+			self.module, _load_methodology=lambda name: "", _progress=lambda *args: None,
+			_pedagogical_context=lambda *args: {}, load_run_checkpoint=lambda *args: {},
+			save_run_checkpoint=lambda *args, **kwargs: None,
+			record_run_outcome_on_failure=lambda *args, **kwargs: check.append("recorded failure"),
+			_materialize_course=materialize,
+		), patch.object(
+			self.module, "get_ai_adapter", return_value=types.SimpleNamespace(model="test"),
+		), patch.object(
+			self.module, "_chat_json_retry", return_value={"html_content": "<p>Conteúdo</p>", "summary": "Resumo"},
+		), patch.object(
+			self.module, "clear_run_checkpoint_on_complete", side_effect=RuntimeError("status update failed"),
+		), self.assertRaisesRegex(RuntimeError, "status update failed"):
+			self.module._execute_course_build("RUN-ROLLBACK", params)
+		self.assertEqual(check, ["materialized", "rolled back", "recorded failure"])
+
+	def test_course_materialization_keeps_edited_blueprint_when_evidence_is_missing(self):
+		frappe = self.module.frappe
+		lesson = {"title": "Competências legais", "objective": "Comparar âmbitos"}
+		blueprint = {"chapters": [{"title": "Direito Administrativo", "lessons": [lesson]}]}
+		params = {"blueprint": blueprint, "level": "180", "prompt": "Lei 8.112", "research_run": "RUN-PLAN"}
+		snapshot = {"id": "EVIDENCE-1", "status": "ready"}
+		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)
+		meta = types.SimpleNamespace(has_field=lambda field: True)
+		db = types.SimpleNamespace(set_value=lambda *args, **kwargs: None, commit=lambda: None)
+		with patch.multiple(
+			frappe, db=db, cache=FakeCache, get_single=lambda name: settings, get_meta=lambda name: meta, create=True,
+		), patch.multiple(
+			self.module, _load_methodology=lambda name: "", _progress=lambda *args: None,
+			_pedagogical_context=lambda *args: {}, _course_evidence=lambda *args: snapshot,
+		), patch.object(self.module, "get_ai_adapter", return_value=object()), patch.object(
+			self.module, "_verify_course_plan", return_value=["Competências legais. Falta fonte aplicável."]
+		) as verify, patch.object(self.module, "_materialize_course") as materialize:
+			result = self.module._execute_course_build("RUN-MATERIALIZE", params)
+		self.assertEqual(result["status"], "Blocked")
+		self.assertEqual(params["blueprint"], blueprint)
+		self.assertEqual(params["gaps"], result["gaps"])
+		verify.assert_called_once()
+		materialize.assert_not_called()
+
+	def test_course_checkpoint_keeps_review_id_and_stores_exact_quote_privately(self):
+		frappe = self.module.frappe
+		blueprint = {"chapters": [{"title": "Direito", "lessons": [{"title": "Competências"}]}]}
+		params = {"blueprint": blueprint, "level": "180", "prompt": "Lei", "owner_user": "professor@example.com"}
+		snapshot = {"id": "EVIDENCE-1", "digest": "research-digest", "status": "ready", "sources": []}
+		claims = [{"source_id": "F1", "claim": "Competência", "quote": "Trecho exato de origem"}]
+		writer = {"html_content": "<p>Conteúdo didático.</p>", "summary": "Resumo.", "legal_claims": claims}
+		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)
+		meta = types.SimpleNamespace(has_field=lambda field: True)
+		db = types.SimpleNamespace(set_value=lambda *args, **kwargs: None, commit=lambda: None)
+		with patch.multiple(
+			frappe, db=db, cache=FakeCache, get_single=lambda name: settings, get_meta=lambda name: meta, create=True,
+		), patch.multiple(
+			self.module, _load_methodology=lambda name: "", _progress=lambda *args: None,
+			_pedagogical_context=lambda *args: {}, _course_evidence=lambda *args: snapshot,
+			_verify_course_plan=lambda *args: [], load_run_checkpoint=lambda *args: {},
+			clear_run_checkpoint_on_complete=lambda *args, **kwargs: None,
+		), patch.object(
+			self.module, "get_ai_adapter", return_value=types.SimpleNamespace(model="writer"),
+		), patch.object(
+			self.module.athena_research, "grounded_json", return_value=writer,
+		), patch.object(
+			self.module.athena_research, "record_review_evidence", return_value={"id": "REVIEW-1", "digest": "review-digest"},
+		) as private, patch.object(self.module, "save_run_checkpoint") as checkpoint, patch.object(
+			self.module, "_materialize_course", return_value={"course_name": "COURSE-NEW", "records": 3},
+		) as materialize:
+			self.module._execute_course_build("RUN-PRIVATE", params)
+		self.assertEqual(private.call_args.kwargs["claims"], claims)
+		persisted = checkpoint.call_args.args[1]
+		self.assertNotIn("Trecho exato de origem", json.dumps(persisted))
+		self.assertEqual(persisted["lessons"]["0.0"]["review_evidence_id"], "REVIEW-1")
+		self.assertEqual(materialize.call_args.args[2]["0.0"]["review_evidence_id"], "REVIEW-1")
+
+	def test_grounded_lesson_must_cite_each_period_and_cannot_emit_its_own_links(self):
+		lesson = {"legal_points": [{
+			"point": "Períodos do regime", "source_ids": ["F1", "F2"], "reference_dates": ["2001-01-01", "2024-01-01"],
+		}]}
+		snapshot = {"sources": [
+			{"id": "F1", "reference_date": "2001-01-01"}, {"id": "F2", "reference_date": "2024-01-01"},
+		]}
+		draft = {"html_content": "<p>Compare os requisitos.</p>", "summary": "Comparação.", "legal_claims": [
+			{"source_id": "F1"},
+		]}
+		self.assertIn("Períodos do regime", self.module._validate_grounded_lesson(draft, lesson, snapshot))
+		draft["legal_claims"].append({"source_id": "F2"})
+		self.assertIsNone(self.module._validate_grounded_lesson(draft, lesson, snapshot))
+		draft["html_content"] += '<a href="https://example.org">Nova fonte</a>'
+		self.assertIn("links de referência", self.module._validate_grounded_lesson(draft, lesson, snapshot))
+
 	def test_create_course_from_blueprint_builds_draft_course_chapters_lessons_and_quiz(self):
 		seed = self._seed_question()
 		deprecated_q = self._seed_question()
@@ -404,7 +542,11 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			def save(self, ignore_permissions=False):
 				return self
 
-		def fake_get_value(dt, name, field, as_dict=False):
+		locks = []
+
+		def fake_get_value(dt, name, field, as_dict=False, for_update=False):
+			if for_update:
+				locks.append(name)
 			if dt == "Trivia Sync Run":
 				row = run_store.get(name)
 				if not row:
@@ -490,6 +632,7 @@ class TestAthenaCourseBuilder(unittest.TestCase):
 			self.module.resume_course_generation("RUN-DURABLE-1")
 
 		self.assertEqual(len(dispatched_runs), 1)
+		self.assertEqual(locks, ["RUN-DURABLE-1"])
 		# Still 2 total LLM calls — both lessons were reused from MariaDB checkpoint_json!
 		self.assertEqual(len(llm_calls), 2)
 		self.assertEqual(run_store["RUN-DURABLE-1"]["status"], "Completed")

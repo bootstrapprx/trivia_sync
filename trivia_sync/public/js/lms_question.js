@@ -407,6 +407,10 @@
 		const actions = root.find("[data-actions]");
 		const call = (method, args, message) =>
 			frappe.call({ method, args, freeze: true, freeze_message: __("Processing...") }).then(({ message: result }) => {
+				if (result?.grounded_review) {
+					showGroundedReview(result);
+					return;
+				}
 				const limitation = result?.evidence_limitations;
 				frappe.show_alert({ message: limitation ? safe(limitation) : message, indicator: limitation ? "orange" : "green" });
 				frm.reload_doc();
@@ -416,6 +420,7 @@
 			tools.append(
 				`<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-cockpit="enrich-all" title="${escapeAttr(__("Executa dificuldade, tópicos, explicações, comentário e conhecimento com a Athena"))}">${ICONS.athenaOwl}<span>${__("Athena · Analisar tudo")}</span></button>`
 				+ `<span class="small text-muted ml-2" data-athena-live-status style="display:none;"></span>`
+				+ `<button type="button" class="btn btn-default btn-sm" data-cockpit="grounded-review" style="display:none;">${__("Ver revisão jurídica")}</button>`
 			);
 			tools.append(
 				`<button type="button" class="btn btn-default btn-sm trivia-icon-btn" data-cockpit="review-debate" title="${escapeAttr(__("Contestar gabarito ou explicações em debate com a Athena"))}">${ICONS.debate}<span>${__("Réplica")}</span></button>`
@@ -480,8 +485,131 @@
 			});
 		}
 
+		const renderAthenaReview = (message, isDebate) => {
+			const outcome = message.review_outcome || (message.agrees_with_reviewer ? "accepted" : "not_accepted");
+			const outcomeLabels = {
+				accepted: __("Argumento aceito"),
+				review_ready: __("Proposta jurídica pronta"),
+				partially_accepted: __("Argumento parcialmente aceito"),
+				not_accepted: __("Argumento não aceito"),
+				needs_evidence: __("Evidências insuficientes"),
+			};
+			const verdictColor = ["accepted", "review_ready"].includes(outcome) ? "green" : "orange";
+			const verdictLabel = outcomeLabels[outcome] || __("Revisão concluída");
+			const recommendedOptions = message.recommended_correct_options || [];
+			const canApply = message.grounded_review
+				? Boolean(message.proposal_id)
+				: outcome !== "needs_evidence" && recommendedOptions.length > 0;
+			const currentOptions = message.current_correct_options || [];
+			const title = isDebate ? __("Tréplica da Athena") : __("Revisão jurídica da Athena");
+			const dates = (message.reference_dates || []).filter(Boolean);
+			const judgments = (message.assertion_judgments || []).map((item) =>
+				`<li>${safe(item.item)} · ${item.verdict === "true" ? __("Verdadeira") : __("Falsa")} · ${safe(item.source_ids?.join(", "))}${item.justification ? `<div>${safe(item.justification)}</div>` : ""}</li>`
+			).join("");
+			const citations = (message.evidence || []).map((source) => {
+				const heading = safe([source.id, source.title, source.locator].filter(Boolean).join(" · "));
+				const link = typeof source.url === "string" && source.url.startsWith("https://")
+					? `<a href="${escapeAttr(source.url)}" target="_blank" rel="noopener noreferrer">${__("Abrir publicação oficial")}</a>`
+					: "";
+				return `<details class="mb-2"><summary>${heading}</summary>
+					<p class="text-muted mb-1">${safe([source.jurisdiction, source.reference_date, source.edition].filter(Boolean).join(" · "))}</p>
+					<p style="white-space:pre-wrap;">${safe(source.text)}</p>${link}
+				</details>`;
+			}).join("");
+			const concepts = (message.knowledge_concepts || []).map((concept) =>
+				`<details class="mb-2"><summary>${safe(concept.title)}</summary>
+					<p>${safe(concept.summary)}</p><p style="white-space:pre-wrap;">${safe(concept.explanation)}</p>
+				</details>`
+			).join("");
+			const claims = (message.legal_claims || []).map((claim) => (
+				`<li class="mb-1">${safe(claim.claim)} · ${safe(claim.source_id)}<blockquote class="mb-1">${safe(claim.quote)}</blockquote></li>`
+			)).join("");
+			const expRows = Object.entries(message.option_explanations || {})
+				.map(([letter, text]) => {
+			const isCorr = recommendedOptions.includes(letter);
+			return `<li class="mb-1"><strong>${safe(letter)}</strong> ${isCorr ? `<span class="indicator-pill green">${__("Correta")}</span>` : ""}: ${safe(text)}</li>`;
+				})
+				.join("");
+			return `
+				<div class="frappe-card p-3 mt-2">
+			<div class="d-flex justify-content-between align-items-center mb-2">
+				<strong class="trivia-heading-with-icon"><span class="trivia-athena-emblem">${ICONS.athenaOwl}</span><span>${title} (${safe(message.model || "")})</span></strong>
+				<span class="indicator-pill ${verdictColor}">${verdictLabel}</span>
+			</div>
+			<div class="mb-3" style="white-space:pre-wrap;">${safe(message.ai_reply)}</div>
+			<div class="mb-2">
+				<div class="mb-1"><strong>${__("Gabarito atual")}:</strong> ${safe(currentOptions.join(", ") || __("Pendente"))}</div>
+						<strong>${__("Gabarito recomendado")}:</strong>
+				${canApply ? `<span class="indicator-pill blue">${safe(recommendedOptions.join(", "))}</span>` : `<span class="indicator-pill orange">${__("Não recomendado — requer evidências adicionais")}</span>`}
+				${message.difficulty_stars ? `<span class="text-muted small ml-2">${safe(message.difficulty_label)} (${message.difficulty_stars}★)</span>` : ""}
+			</div>
+			<div class="mb-2"><strong>${__("Base de evidências")}:</strong> ${safe(message.evidence_summary || __("Não informada"))}</div>
+			<div class="mb-3"><strong>${__("Limitações / evidências faltantes")}:</strong> ${safe(message.evidence_limitations || __("Não informadas"))}</div>
+					${message.learning_objective ? `<p><strong>${__("Objetivo de aprendizagem")}:</strong> ${safe(message.learning_objective)}</p>` : ""}
+					${message.topics?.length ? `<p><strong>${__("Tópicos")}:</strong> ${safe(message.topics.join(", "))}</p>` : ""}
+					${concepts ? `<div class="mb-3"><strong>${__("Conceitos propostos")}</strong>${concepts}</div>` : ""}
+					${message.knowledge_limitation ? `<p>${safe(message.knowledge_limitation)}</p>` : ""}
+					${dates.length ? `<p><strong>${__("Datas de referência")}:</strong> ${safe(dates.join(" · "))}</p>` : ""}
+					${judgments ? `<div><strong>${__("Julgamento individual")}</strong><ul class="mt-1 pl-3">${judgments}</ul></div>` : ""}
+					${citations ? `<div class="mb-3"><strong>${__("Fontes oficiais e trechos")}</strong>${citations}</div>` : ""}
+					${claims ? `<details class="mb-3"><summary>${__("Afirmações verificadas e citações")}</summary><ul class="mt-1 pl-3">${claims}</ul></details>` : ""}
+					${expRows ? `<div class="small"><strong>${__("Explicações sugeridas por alternativa")}:</strong><ul class="mt-1 pl-3">${expRows}</ul></div>` : ""}
+			<div class="mt-3">
+				${canApply ? `<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-action="apply-ai-review">${ICONS.checkCircle}<span>${__("Aplicar revisão da Athena na questão")}</span></button>` : ""}
+						${!canApply && !isDebate ? `<button type="button" class="btn btn-default btn-sm" data-action="complement-review">${__("Complementar fontes na Réplica")}</button>` : ""}
+				${isDebate ? `<span class="text-muted small ml-2">${__("Ou escreva outra réplica acima para continuar o debate.")}</span>` : ""}
+			</div>
+				</div>
+			`;
+		};
+
+		const applyAthenaReview = (dialog, review) => {
+			if (frm.is_dirty()) {
+				frappe.msgprint(__("Salve as edições da questão antes de aplicar a revisão."));
+				return;
+			}
+			const args = review.grounded_review ? { proposal_id: review.proposal_id } : {
+				correct_options: JSON.stringify(review.recommended_correct_options || []),
+				option_explanations: JSON.stringify(review.option_explanations || {}),
+				difficulty_stars: review.difficulty_stars,
+				difficulty_label: review.difficulty_label,
+				reason: review.reason,
+				model: review.model,
+			};
+			frappe.call({
+				method: "trivia_sync.api.apply_question_ai_review",
+				freeze: true,
+				freeze_message: __("Aplicando revisão aprovada..."),
+				args: { ...args, question_name: d.name },
+			}).then(() => {
+				dialog.hide();
+				frappe.show_alert({ message: __("Gabarito e explicações atualizados a partir da revisão com a Athena."), indicator: "green" });
+				frm.reload_doc();
+			});
+		};
+
+		const showGroundedReview = (proposal) => {
+			const dialog = new frappe.ui.Dialog({
+				title: __("Athena · Revisão jurídica"),
+				size: "extra-large",
+				fields: [{ fieldname: "review", fieldtype: "HTML" }],
+			});
+			dialog.fields_dict.review.$wrapper.html(renderAthenaReview(proposal, false));
+			dialog.$wrapper.on("click", '[data-action="apply-ai-review"]', () => applyAthenaReview(dialog, proposal));
+			dialog.$wrapper.on("click", '[data-action="complement-review"]', () => {
+				dialog.hide();
+				tools.find('[data-cockpit="review-debate"]').trigger("click");
+			});
+			dialog.show();
+		};
+
 		const enrichAllBtn = tools.find('[data-cockpit="enrich-all"]');
 		const liveStatusEl = tools.find('[data-athena-live-status]');
+		const groundedReviewBtn = tools.find('[data-cockpit="grounded-review"]');
+		let groundedProposal;
+		groundedReviewBtn.on("click", () => {
+			if (groundedProposal) showGroundedReview(groundedProposal);
+		});
 		const applyLiveState = (state) => {
 			if (!state || state.question_name !== d.name || state.status === "idle") return;
 			if (state.status === "queued" || state.status === "running") {
@@ -493,13 +621,22 @@
 				}
 				return;
 			}
+			if (state.status === "review" && !state.proposal) return;
 			if (frm._athenaPollTimer) {
 				clearInterval(frm._athenaPollTimer);
 				frm._athenaPollTimer = null;
 			}
 			enrichAllBtn.prop("disabled", false);
 			liveStatusEl.hide().text("");
-			if (state.status === "done") {
+			if (state.status === "review") {
+				groundedProposal = state.proposal;
+				groundedReviewBtn.show();
+				if (frm._athenaOpenProposal) {
+					frm._athenaOpenProposal = false;
+					showGroundedReview(groundedProposal);
+				}
+			} else if (state.status === "done") {
+				frm._athenaOpenProposal = false;
 				if (state.explanations_skipped_pending_key) {
 					frappe.show_alert({
 						message: __("Dificuldade, tópicos e conhecimento atualizados pela Athena. Explicações por alternativa foram puladas porque o gabarito está pendente."),
@@ -512,6 +649,7 @@
 				}
 				frm.reload_doc();
 			} else if (state.status === "error") {
+				frm._athenaOpenProposal = false;
 				frappe.show_alert({
 					message: safe(state.message || state.error || __("Erro na análise da Athena.")),
 					indicator: "red",
@@ -549,7 +687,9 @@
 			args: { question_name: d.name },
 			silent: true,
 		}).then(({ message }) => {
-			if (message && (message.status === "queued" || message.status === "running")) {
+			if (!message) return;
+			if (message.status === "review") applyLiveState(message);
+			if (message.status === "queued" || message.status === "running") {
 				applyLiveState(message);
 				startAthenaPolling();
 			}
@@ -557,6 +697,7 @@
 
 		enrichAllBtn.on("click", () => {
 			frm._athenaLastStage = 0;
+			frm._athenaOpenProposal = true;
 			enrichAllBtn.prop("disabled", true);
 			liveStatusEl.text(__("Athena · Etapa 1/2 enfileirada...")).show();
 			frappe.call({
@@ -565,7 +706,9 @@
 			}).then(({ message }) => {
 				if (message?.status === "queued") {
 					frappe.show_alert({
-						message: __("Athena iniciou a análise em etapas consecutivas (1/2 e 2/2). Você pode continuar trabalhando."),
+						message: message.mode === "grounded_review"
+							? __("Athena iniciou a pesquisa jurídica em segundo plano.")
+							: __("Athena iniciou a análise em etapas consecutivas (1/2 e 2/2). Você pode continuar trabalhando."),
 						indicator: "blue",
 					});
 					startAthenaPolling();
@@ -573,6 +716,11 @@
 				}
 				enrichAllBtn.prop("disabled", false);
 				liveStatusEl.hide().text("");
+				frm._athenaOpenProposal = false;
+				if (message?.grounded_review) {
+					showGroundedReview(message);
+					return;
+				}
 				if (message?.explanations_skipped_pending_key) {
 					frappe.show_alert({
 						message: __("Dificuldade, tópicos e conhecimento atualizados pela Athena. Explicações por alternativa foram puladas porque o gabarito está pendente."),
@@ -585,14 +733,20 @@
 				}
 				frm.reload_doc();
 			}).catch(() => {
+				frm._athenaOpenProposal = false;
 				enrichAllBtn.prop("disabled", false);
 				liveStatusEl.hide().text("");
 			});
 		});
-		tools.find('[data-cockpit="review-debate"]').on("click", () => {
+		tools.find('[data-cockpit="review-debate"]').on("click", async () => {
+			const { message: legalResearch } = await frappe.call({
+				method: "trivia_sync.api.athena_course_research_enabled",
+				silent: true,
+			});
 			const availableLetters = optionItems.map((item) => item.letter);
 			const history = [];
 			let lastReview = null;
+			let debatePoll;
 
 			const dialog = new frappe.ui.Dialog({
 				title: __("Athena · Réplica & Tréplica ({0})", [d.trivia_qcode || d.name]),
@@ -625,6 +779,39 @@
 						reqd: 1,
 						description: __("Explique por que o gabarito ou a explicação atual está incorreto (ex.: cite o artigo, norma ou raciocínio)."),
 					},
+					...(legalResearch ? [
+						{ fieldname: "legal_sources_section", fieldtype: "Section Break", label: __("Pesquisa jurídica"), collapsible: 1 },
+						{
+							fieldname: "jurisdiction", fieldtype: "Select", label: __("Jurisdição"), default: "auto",
+							options: [
+								{ value: "auto", label: __("Automática") },
+								{ value: "federal", label: __("Federal") },
+								{ value: "amazonas", label: __("Amazonas") },
+								{ value: "manaus", label: __("Manaus") },
+								{ value: "outra", label: __("Outra") },
+							],
+						},
+						{ fieldname: "reference_date", fieldtype: "Date", label: __("Data de referência da prova") },
+						{ fieldname: "comparison_date", fieldtype: "Date", label: __("Data para comparar a redação") },
+						{
+							fieldname: "manual_sources", fieldtype: "Table", label: __("Fontes oficiais complementares"),
+							description: __("Identifique a edição oficial e confirme sua vigência na data informada. Para redações históricas, transcreva o trecho ou selecione o PDF privado."),
+							fields: [
+								{ fieldname: "url", fieldtype: "Data", label: __("URL oficial"), in_list_view: 1, reqd: 1 },
+								{ fieldname: "locator", fieldtype: "Data", label: __("Artigo ou página"), in_list_view: 1, reqd: 1 },
+								{
+									fieldname: "reference_date", fieldtype: "Data", label: __("Data ou ano da redação"), in_list_view: 1,
+									description: __("Use AAAA-MM-DD ou AAAA quando a redação for comprovável para o ano inteiro."),
+								},
+								{ fieldname: "title", fieldtype: "Data", label: __("Título e identificação da norma") },
+								{ fieldname: "edition", fieldtype: "Data", label: __("Edição ou período de vigência"), reqd: 1 },
+								{ fieldname: "attested", fieldtype: "Check", label: __("Conferi a publicação oficial e sua vigência nesta data") },
+								{ fieldname: "text", fieldtype: "Small Text", label: __("Trecho conferido na publicação") },
+								{ fieldname: "file", fieldtype: "Link", options: "File", label: __("PDF privado em Arquivos") },
+							],
+						},
+						{ fieldname: "review_section", fieldtype: "Section Break" },
+					] : []),
 					{
 						fieldname: "debate_html",
 						fieldtype: "HTML",
@@ -638,6 +825,38 @@
 						frappe.msgprint(__("Escreva sua argumentação / réplica primeiro."));
 						return;
 					}
+					const submit = dialog.get_primary_btn();
+					const output = dialog.fields_dict.debate_html.$wrapper;
+					submit.prop("disabled", true);
+					lastReview = null;
+					output.text(__("Athena está reavaliando sua argumentação..."));
+					const showReview = (message) => {
+						submit.prop("disabled", false);
+						if (!message) return;
+						lastReview = message;
+						history.push({ role: "user", content: feedbackText });
+						history.push({ role: "assistant", content: message.ai_reply || "" });
+						if (message.review_outcome !== "needs_evidence") dialog.set_value("feedback", "");
+						output.html(renderAthenaReview(message, true));
+					};
+					const onFailure = (message) => {
+						submit.prop("disabled", false);
+						output.text(message || __("A revisão jurídica foi interrompida. Envie a réplica novamente."));
+					};
+					const pollReview = (requestId) => {
+						debatePoll = setTimeout(() => {
+							frappe.call({
+								method: "trivia_sync.api.question_athena_status",
+								args: { question_name: d.name, review_request_id: requestId },
+								silent: true,
+							}).then(({ message }) => {
+								if (!dialog.$wrapper.is(":visible")) return;
+								if (message?.status === "done") showReview(message.proposal);
+								else if (["queued", "running"].includes(message?.status)) pollReview(requestId);
+								else onFailure(message?.message);
+							}).catch(() => onFailure());
+						}, 3000);
+					};
 					frappe.call({
 						method: "trivia_sync.api.review_question_with_feedback",
 						freeze: true,
@@ -648,75 +867,25 @@
 							proposed_correct: values.proposed_correct || null,
 							history: JSON.stringify(history),
 							include_general_comment: values.include_general_comment ? 1 : 0,
+							jurisdiction: values.jurisdiction,
+							reference_date: values.reference_date,
+							comparison_date: values.comparison_date,
+							manual_sources: JSON.stringify(values.manual_sources || []),
 						},
 					}).then(({ message }) => {
-						if (!message) return;
-						lastReview = message;
-						history.push({ role: "user", content: feedbackText });
-							history.push({ role: "assistant", content: message.ai_reply || "" });
-							dialog.set_value("feedback", "");
-						const outcome = message.review_outcome || (message.agrees_with_reviewer ? "accepted" : "not_accepted");
-						const outcomeLabels = {
-							accepted: __("Argumento aceito"),
-							partially_accepted: __("Argumento parcialmente aceito"),
-							not_accepted: __("Argumento não aceito"),
-							needs_evidence: __("Evidências insuficientes"),
-						};
-						const verdictColor = outcome === "accepted" ? "green" : "orange";
-						const verdictLabel = outcomeLabels[outcome] || __("Revisão concluída");
-						const recommendedOptions = message.recommended_correct_options || [];
-						const canApply = outcome !== "needs_evidence" && recommendedOptions.length > 0;
-						const expRows = Object.entries(message.option_explanations || {})
-							.map(([letter, text]) => {
-								const isCorr = recommendedOptions.includes(letter);
-								return `<li class="mb-1"><strong>${safe(letter)}</strong> ${isCorr ? `<span class="indicator-pill green">${__("Correta")}</span>` : ""}: ${safe(text)}</li>`;
-							})
-							.join("");
-						dialog.fields_dict.debate_html.$wrapper.html(`
-							<div class="frappe-card p-3 mt-2">
-								<div class="d-flex justify-content-between align-items-center mb-2">
-									<strong class="trivia-heading-with-icon"><span class="trivia-athena-emblem">${ICONS.athenaOwl}</span><span>${__("Tréplica da Athena")} (${safe(message.model || "")})</span></strong>
-									<span class="indicator-pill ${verdictColor}">${verdictLabel}</span>
-								</div>
-								<div class="mb-3" style="white-space:pre-wrap;">${safe(message.ai_reply)}</div>
-								<div class="mb-2">
-									<strong>${__("Gabarito recomendado")}:</strong>
-									${canApply ? `<span class="indicator-pill blue">${safe(recommendedOptions.join(", "))}</span>` : `<span class="indicator-pill orange">${__("Não recomendado — requer evidências adicionais")}</span>`}
-									<span class="text-muted small ml-2">${safe(message.difficulty_label || "")} (${message.difficulty_stars || 0}★)</span>
-								</div>
-								<div class="mb-2"><strong>${__("Base de evidências")}:</strong> ${safe(message.evidence_summary || __("Não informada"))}</div>
-								<div class="mb-3"><strong>${__("Limitações / evidências faltantes")}:</strong> ${safe(message.evidence_limitations || __("Não informadas"))}</div>
-								<div class="small"><strong>${__("Explicações sugeridas por alternativa")}:</strong><ul class="mt-1 pl-3">${expRows}</ul></div>
-								<div class="mt-3">
-									${canApply ? `<button type="button" class="btn btn-primary btn-sm trivia-icon-btn" data-action="apply-ai-review">${ICONS.checkCircle}<span>${__("Aplicar revisão da Athena na questão")}</span></button>` : `<div class="text-warning small">${__("A revisão é inconclusiva. Nenhuma alteração foi aplicada; forneça fontes ou dados adicionais e reenvie sua réplica.")}</div>`}
-									<span class="text-muted small ml-2">${__("Ou escreva outra réplica acima para continuar o debate.")}</span>
-								</div>
-							</div>
-						`);
-					});
+						if (message?.review_request_id) {
+							output.text(__("Athena está pesquisando e verificando as fontes oficiais."));
+							pollReview(message.review_request_id);
+						} else {
+							showReview(message);
+						}
+					}).catch(() => onFailure());
 				},
 			});
 
+			dialog.$wrapper.on("hidden.bs.modal", () => clearTimeout(debatePoll));
 			dialog.$wrapper.on("click", '[data-action="apply-ai-review"]', () => {
-				if (!lastReview) return;
-				frappe.call({
-					method: "trivia_sync.api.apply_question_ai_review",
-					freeze: true,
-					freeze_message: __("Aplicando revisão aprovada..."),
-					args: {
-						question_name: d.name,
-						correct_options: JSON.stringify(lastReview.recommended_correct_options || []),
-						option_explanations: JSON.stringify(lastReview.option_explanations || {}),
-						difficulty_stars: lastReview.difficulty_stars,
-						difficulty_label: lastReview.difficulty_label,
-						reason: lastReview.reason,
-						model: lastReview.model,
-					},
-				}).then(() => {
-					dialog.hide();
-					frappe.show_alert({ message: __("Gabarito e explicações atualizados a partir da revisão com a Athena."), indicator: "green" });
-					frm.reload_doc();
-				});
+				if (lastReview) applyAthenaReview(dialog, lastReview);
 			});
 
 			dialog.show();

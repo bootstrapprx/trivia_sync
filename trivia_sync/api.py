@@ -6,44 +6,84 @@ from frappe.utils import cint
 
 from trivia_sync.integrations.ai_enricher import (
 	apply_ai_topics as apply_question_topics_from_ai,
+)
+from trivia_sync.integrations.ai_enricher import (
 	apply_question_ai_review as apply_lms_question_ai_review,
+)
+from trivia_sync.integrations.ai_enricher import (
 	codex_login_status as fetch_codex_login_status,
+)
+from trivia_sync.integrations.ai_enricher import (
 	draft_question_option_explanations as generate_option_explanations_draft,
+)
+from trivia_sync.integrations.ai_enricher import (
 	enqueue_question_full_analysis,
-	ensure_codex_cli_installed,
 	enrich_questions_batch,
-	enrich_question_full as enrich_single_question_all,
 	enrich_single_question_difficulty,
-	extract_question_knowledge as extract_knowledge_for_question,
+	ensure_codex_cli_installed,
 	get_question_analysis_status,
-	get_question_deep_dive as fetch_question_deep_dive,
 	list_omniroute_models,
-	review_question_with_feedback as review_lms_question_with_feedback,
-	start_codex_device_auth as initiate_codex_device_auth,
-	submit_student_reflection as evaluate_student_reflection,
 	test_ai_connection,
 )
-from trivia_sync.integrations.exam_importer import (
-	apply_quiz_answer_key as apply_lms_quiz_answer_key,
-	confirm_question_answer_key as confirm_lms_question_answer_key,
-	get_quiz_answer_key_state as fetch_quiz_answer_key_state,
-	import_ready_exam as import_ready_exam_payload,
-	preview_ready_exam as preview_ready_exam_payload,
+from trivia_sync.integrations.ai_enricher import (
+	enrich_question_full as enrich_single_question_all,
 )
-from trivia_sync.integrations.exams import build_lms_quiz_from_bank
+from trivia_sync.integrations.ai_enricher import (
+	extract_question_knowledge as extract_knowledge_for_question,
+)
+from trivia_sync.integrations.ai_enricher import (
+	get_question_deep_dive as fetch_question_deep_dive,
+)
+from trivia_sync.integrations.ai_enricher import (
+	review_question_with_feedback as review_lms_question_with_feedback,
+)
+from trivia_sync.integrations.ai_enricher import (
+	start_codex_device_auth as initiate_codex_device_auth,
+)
+from trivia_sync.integrations.ai_enricher import (
+	submit_student_reflection as evaluate_student_reflection,
+)
 from trivia_sync.integrations.background import (
 	create_sync_run,
 	dispatch_background_job,
+)
+from trivia_sync.integrations.background import (
 	resume_sync_run as execute_unified_resume,
 )
 from trivia_sync.integrations.course_builder import (
 	create_course_from_blueprint as materialize_athena_course,
+)
+from trivia_sync.integrations.course_builder import (
 	get_course_run_status as fetch_athena_course_run_status,
+)
+from trivia_sync.integrations.course_builder import (
 	get_saved_course_blueprint as fetch_saved_athena_course_blueprint,
+)
+from trivia_sync.integrations.course_builder import (
 	plan_course_blueprint as build_athena_course_blueprint,
+)
+from trivia_sync.integrations.course_builder import (
 	resume_course_generation as restart_athena_course_generation,
+)
+from trivia_sync.integrations.course_builder import (
 	start_course_generation as launch_athena_course_generation,
 )
+from trivia_sync.integrations.exam_importer import (
+	apply_quiz_answer_key as apply_lms_quiz_answer_key,
+)
+from trivia_sync.integrations.exam_importer import (
+	confirm_question_answer_key as confirm_lms_question_answer_key,
+)
+from trivia_sync.integrations.exam_importer import (
+	get_quiz_answer_key_state as fetch_quiz_answer_key_state,
+)
+from trivia_sync.integrations.exam_importer import (
+	import_ready_exam as import_ready_exam_payload,
+)
+from trivia_sync.integrations.exam_importer import (
+	preview_ready_exam as preview_ready_exam_payload,
+)
+from trivia_sync.integrations.exams import build_lms_quiz_from_bank
 from trivia_sync.integrations.frappe_lms import (
 	build_lms_payload,
 	resolve_trivia_role,
@@ -53,18 +93,26 @@ from trivia_sync.integrations.knowledge import (
 	get_knowledge_page_backlinks,
 	get_question_knowledge_pages,
 	set_knowledge_page_status,
+)
+from trivia_sync.integrations.knowledge import (
 	setup_flow_knowledge_and_skill as configure_flow_knowledge_and_skill,
 )
 from trivia_sync.integrations.learning_content import (
 	approve_apostila_material,
-	archive_apostila_recipe as archive_study_guide_recipe,
 	check_material_freshness,
-	create_manual_apostila_material as create_manual_study_guide_draft,
-	export_apostila as export_approved_pdf,
 	generate_apostila_material,
 	generate_course_lesson_draft,
 	reject_apostila_material,
 	submit_apostila_material,
+)
+from trivia_sync.integrations.learning_content import (
+	archive_apostila_recipe as archive_study_guide_recipe,
+)
+from trivia_sync.integrations.learning_content import (
+	create_manual_apostila_material as create_manual_study_guide_draft,
+)
+from trivia_sync.integrations.learning_content import (
+	export_apostila as export_approved_pdf,
 )
 from trivia_sync.integrations.lms_questions import compose_lms_question_html, set_lms_question_status
 from trivia_sync.integrations.qapi import test_qapi_connection
@@ -550,8 +598,8 @@ def enrich_question_all(question_name, run_async=1):
 
 
 @frappe.whitelist()
-def question_athena_status(question_name):
-	return get_question_analysis_status(question_name)
+def question_athena_status(question_name, review_request_id=None):
+	return get_question_analysis_status(question_name, review_request_id=review_request_id)
 
 
 @frappe.whitelist()
@@ -683,6 +731,11 @@ def review_question_with_feedback(
 	proposed_correct=None,
 	history=None,
 	include_general_comment=1,
+	jurisdiction=None,
+	reference_date=None,
+	comparison_date=None,
+	manual_sources=None,
+	run_async=1,
 ):
 	return review_lms_question_with_feedback(
 		question_name=question_name,
@@ -690,18 +743,24 @@ def review_question_with_feedback(
 		proposed_correct=proposed_correct,
 		history=history,
 		include_general_comment=bool(cint(include_general_comment)),
+		jurisdiction=jurisdiction,
+		reference_date=reference_date,
+		comparison_date=comparison_date,
+		manual_sources=manual_sources,
+		run_async=bool(cint(run_async)),
 	)
 
 
 @frappe.whitelist()
 def apply_question_ai_review(
 	question_name,
-	correct_options,
-	option_explanations,
+	correct_options=None,
+	option_explanations=None,
 	difficulty_stars=None,
 	difficulty_label=None,
 	reason=None,
 	model=None,
+	proposal_id=None,
 ):
 	return apply_lms_question_ai_review(
 		question_name=question_name,
@@ -711,6 +770,7 @@ def apply_question_ai_review(
 		difficulty_label=difficulty_label,
 		reason=reason,
 		model=model,
+		proposal_id=proposal_id,
 	)
 
 
@@ -737,6 +797,14 @@ def get_codex_oauth_status():
 
 
 @frappe.whitelist()
+def athena_course_research_enabled():
+	from trivia_sync.integrations.athena_research import enabled
+
+	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
+	return enabled(frappe.get_single("Trivia Sync Settings"))
+
+
+@frappe.whitelist()
 def plan_athena_course(
 	seed_question=None,
 	prompt="",
@@ -745,6 +813,13 @@ def plan_athena_course(
 	use_teacher_materials=1,
 	subject=None,
 	topic=None,
+	target_course=None,
+	include_quiz=1,
+	jurisdiction=None,
+	reference_date=None,
+	comparison_date=None,
+	manual_sources=None,
+	edited_blueprint=None,
 ):
 	return build_athena_course_blueprint(
 		seed_question=seed_question or None,
@@ -754,6 +829,13 @@ def plan_athena_course(
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		subject=subject or None,
 		topic=topic or None,
+		target_course=target_course or None,
+		include_quiz=bool(cint(include_quiz)),
+		jurisdiction=jurisdiction,
+		reference_date=reference_date,
+		comparison_date=comparison_date,
+		manual_sources=manual_sources,
+		edited_blueprint=edited_blueprint,
 	)
 
 
@@ -767,6 +849,7 @@ def create_athena_course(
 	methodology=None,
 	use_teacher_materials=1,
 	include_quiz=1,
+	research_run=None,
 ):
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
 	return materialize_athena_course(
@@ -779,6 +862,7 @@ def create_athena_course(
 		use_teacher_materials=bool(cint(use_teacher_materials)),
 		include_quiz=bool(cint(include_quiz)),
 		owner_user=frappe.session.user,
+		research_run=research_run,
 	)
 
 
@@ -794,6 +878,7 @@ def enqueue_athena_course(
 	include_quiz=1,
 	force=0,
 	reuse_from_run=None,
+	research_run=None,
 ):
 	return launch_athena_course_generation(
 		blueprint=blueprint,
@@ -806,6 +891,7 @@ def enqueue_athena_course(
 		include_quiz=bool(cint(include_quiz)),
 		force=bool(cint(force)),
 		reuse_from_run=reuse_from_run or None,
+		research_run=research_run or None,
 	)
 
 

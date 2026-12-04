@@ -92,6 +92,19 @@ class TestLearningContent(unittest.TestCase):
 		self.assertEqual(blocks[0]["id"], "keep-1")
 		self.assertIn("Conteúdo gerado", blocks[1]["data"]["text"])
 
+	def test_evidenced_lesson_cannot_be_regenerated_outside_grounded_builder(self):
+		frappe = self.module.frappe
+		lesson = types.SimpleNamespace(
+			trivia_athena_evidence="EVIDENCE-1", check_permission=lambda p: None,
+		)
+		with patch.object(frappe, "get_roles", return_value=["Trivia Editor"]), patch.object(
+			frappe, "get_single", return_value=types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=0)
+		), patch.object(frappe, "get_doc", return_value=lesson), patch.object(
+			self.module, "_query_lms_sources"
+		) as query, self.assertRaisesRegex(frappe.ValidationError, "pesquisa oficial"):
+			self.module.generate_course_lesson_draft("LESSON-1")
+		query.assert_not_called()
+
 	def test_study_guide_manual_submit_reject_approve_and_pdf_export(self):
 		frappe = self.module.frappe
 		versions = []

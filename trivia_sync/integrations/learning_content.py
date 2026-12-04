@@ -7,6 +7,7 @@ import frappe
 from frappe.utils.html_utils import sanitize_html
 from frappe.utils.pdf import get_pdf
 
+from trivia_sync.integrations import athena_research
 from trivia_sync.integrations.ai_enricher import OpenAICompatibleAdapter, get_ai_adapter
 from trivia_sync.integrations.lms_questions import strip_question_embeds
 
@@ -249,6 +250,11 @@ def generate_course_lesson_draft(
 		frappe.throw("Enable AI enrichment in Trivia Sync Settings before generating lesson content.")
 	lesson = frappe.get_doc("Course Lesson", lesson_name)
 	lesson.check_permission("write")
+	if getattr(lesson, "trivia_athena_evidence", None) or (
+		athena_research.enabled(settings)
+		and athena_research.is_legal(lesson.title, prompt, trivia_subject, trivia_topic, syllabus_topic)
+	):
+		frappe.throw("Para redigir aulas jurídicas com a Athena, use o Construtor de Cursos com pesquisa oficial.")
 
 	rows = _query_lms_sources(
 		trivia_subject=trivia_subject,
@@ -269,6 +275,8 @@ def generate_course_lesson_draft(
 		level,
 		"lesson",
 	)
+	if athena_research.enabled(settings) and athena_research.is_legal(result["content"]):
+		frappe.throw("A aula aborda conteúdo jurídico. Use o Construtor de Cursos com pesquisa oficial.")
 	marker = _material_marker(lesson.name, level)
 	_write_lesson_block(lesson, marker, result["content"])
 	return {

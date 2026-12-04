@@ -1,0 +1,59 @@
+{
+ "autoname": "hash",
+ "doctype": "DocType",
+ "field_order": [
+  "requested_by",
+  "scope_kind",
+  "scope_subject",
+  "snapshot_hash",
+  "snapshot_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Solicitado por",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "scope_kind",
+   "fieldtype": "Select",
+   "label": "Origem",
+   "options": "question\ncourse",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "scope_subject",
+   "fieldtype": "Data",
+   "label": "Identificador editorial",
+   "read_only": 1
+  },
+  {
+   "fieldname": "snapshot_hash",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "snapshot_json",
+   "fieldtype": "Long Text",
+   "label": "Trechos e metadados",
+   "read_only": 1,
+   "reqd": 1
+  }
+ ],
+ "module": "Trivia Sync",
+ "name": "Trivia Athena Evidence",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

@@ -160,6 +160,22 @@ class TestBackgroundDispatcher(unittest.TestCase):
 		self.assertEqual(updates["RUN-NO-PARAMS"]["status"], "Error")
 		self.assertEqual(updates["RUN-NO-PARAMS"]["resumable"], 0)
 
+	def test_old_course_run_waiting_in_rq_is_not_marked_orphaned(self):
+		now = datetime(2026, 11, 28, 14, 0, 0)
+		row = {"name": "COURSE-QUEUED", "operation": "Create LMS Course", "status": "Queued",
+			"creation": now - timedelta(minutes=20), "parameters_json": '{"course_phase":"plan"}'}
+		frappe = self.module.frappe
+		frappe.utils = types.SimpleNamespace(now_datetime=lambda: now)
+		frappe.get_all = lambda *a, **k: [row]
+		updates = []
+		frappe.db = types.SimpleNamespace(has_column=lambda dt, col: True,
+			set_value=lambda *a, **kw: updates.append(a), commit=lambda: None)
+		with patch.object(self.module, "has_active_rq_worker", return_value=True), patch.object(
+			self.module, "_course_job_active", return_value=True, create=True
+		):
+			self.assertEqual(self.module.reconcile_orphaned_runs(), 0)
+		self.assertEqual(updates, [])
+
 	def test_dispatch_falls_back_to_local_thread_when_no_rq_worker(self):
 		executed = []
 		frappe = self.module.frappe

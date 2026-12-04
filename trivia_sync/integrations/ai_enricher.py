@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -892,6 +893,7 @@ class OmniRouteAdapter(_BaseAIAdapter):
 		self.settings = settings_doc or frappe.get_single("Trivia Sync Settings")
 		self.base_url = (getattr(self.settings, "ai_omniroute_base_url", None) or DEFAULT_OMNIROUTE_URL).strip().rstrip("/")
 		self.api_key = ""
+		self.last_call_metadata: dict[str, Any] = {}
 		if getattr(self.settings, "ai_omniroute_api_key", None):
 			self.api_key = (
 				self.settings.get_password("ai_omniroute_api_key")
@@ -912,7 +914,9 @@ class OmniRouteAdapter(_BaseAIAdapter):
 
 	def _post_chat(self, body: dict[str, Any]) -> dict[str, Any]:
 		last_exc: Exception | None = None
+		self.last_call_metadata = {"requested_model": self.model}
 		for attempt in range(3):
+			started = time.monotonic()
 			try:
 				response = requests.post(
 					f"{self.base_url}/chat/completions",
@@ -924,7 +928,25 @@ class OmniRouteAdapter(_BaseAIAdapter):
 					time.sleep(1.5 * (attempt + 1))
 					continue
 				response.raise_for_status()
-				return response.json()
+				payload = response.json()
+				headers = getattr(response, "headers", {}) or {}
+				usage = payload.get("usage") or {}
+				details = usage.get("completion_tokens_details") or {}
+				effort = headers.get("X-OmniRoute-Reasoning-Effort") or payload.get("reasoning_effort")
+				self.last_call_metadata = {
+					"requested_model": self.model,
+					"model": headers.get("X-OmniRoute-Model") or payload.get("model"),
+					"provider": headers.get("X-OmniRoute-Provider"),
+					"reasoning_effort": effort,
+					"requested_effort": next((tier for tier in ("xhigh", "high", "medium", "low", "none")
+						if self.model.endswith(f"-{tier}")), None),
+					"input_tokens": usage.get("prompt_tokens", usage.get("input_tokens")),
+					"output_tokens": usage.get("completion_tokens", usage.get("output_tokens")),
+					"reasoning_tokens": details.get("reasoning_tokens"),
+					"duration_ms": round((time.monotonic() - started) * 1000),
+					"status": response.status_code,
+				}
+				return payload
 			except requests.RequestException as exc:
 				last_exc = exc
 				if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
@@ -945,7 +967,7 @@ class OmniRouteAdapter(_BaseAIAdapter):
 		try:
 			payload = self._post_chat(body)
 		except requests.RequestException as exc:
-			if isinstance(exc, requests.Timeout):
+			if isinstance(exc, requests.Timeout) and not isinstance(exc, requests.ConnectionError):
 				raise AIEnrichmentError(
 					f"O OmniRoute demorou mais de {self.timeout}s para responder usando o modelo '{self.model}'. "
 					"Escolha um modelo mais rápido no OmniRoute ou reduza o escopo da solicitação."
@@ -1448,19 +1470,22 @@ def test_ai_connection(settings_doc=None) -> dict[str, Any]:
 		return {"ok": False, "error": str(exc)}
 
 
-def _supporting_text_content(doc) -> str:
+def _supporting_text_content(doc, *, lock=False) -> str:
 	name = getattr(doc, "trivia_texto_apoio", None) or getattr(doc, "texto_apoio", None)
 	if not name:
 		return ""
 	try:
 		if hasattr(frappe, "db") and hasattr(frappe.db, "get_value"):
-			return str(frappe.db.get_value("Trivia Supporting Text", name, "conteudo") or "").strip()
+			options = {"for_update": True} if lock else {}
+			return str(frappe.db.get_value("Trivia Supporting Text", name, "conteudo", **options) or "").strip()
 	except Exception:
+		if lock:
+			raise
 		return ""
 	return ""
 
 
-def _question_payload(doc, include_teacher_comment: bool = False) -> dict[str, Any]:
+def _question_payload(doc, include_teacher_comment: bool = False, *, lock_supporting_text=False) -> dict[str, Any]:
 	options, correct, explanations = extract_lms_question_options(doc)
 	enunciado = strip_question_embeds(getattr(doc, "question", None) or getattr(doc, "enunciado", None) or "")
 	if not options and getattr(doc, "options", None):
@@ -1493,14 +1518,240 @@ def _question_payload(doc, include_teacher_comment: bool = False) -> dict[str, A
 		"ano": getattr(doc, "trivia_ano", None) or getattr(doc, "ano", None),
 		"deprecated": bool(int(getattr(doc, "trivia_deprecated", 0) or 0)),
 		"specific_only": bool(int(getattr(doc, "trivia_specific_only", 0) or 0)),
+		"multiple": bool(int(getattr(doc, "multiple", 0) or 0)),
 		"deprecated_law": getattr(doc, "trivia_deprecated_law", None) or "",
 		"replacement_law": getattr(doc, "trivia_replacement_law", None) or "",
 		"deprecation_note": getattr(doc, "trivia_deprecation_note", None) or "",
 	}
-	supporting = _supporting_text_content(doc)
+	supporting = _supporting_text_content(doc, lock=lock_supporting_text)
 	if supporting:
 		payload["texto_apoio"] = supporting
 	return payload
+
+
+def _requires_question_research(settings, payload, *extra, requested=False):
+	from trivia_sync.integrations.athena_research import enabled, is_legal
+
+	return enabled(settings) and (requested or is_legal(
+		payload.get("materia"), payload.get("assunto"), payload.get("enunciado"),
+		payload.get("texto_apoio"), *(payload.get("options") or {}).values(), *extra,
+	))
+
+
+def _question_proposal_key(owner, question, proposal_id="latest"):
+	return f"trivia:athena_question_review:{owner}:{question}:{proposal_id}"
+
+
+def _grounded_question_decision(adapter, payload, snapshot):
+	from trivia_sync.integrations.athena_questions import assertion_ids, decision_error
+	from trivia_sync.integrations.athena_research import grounded_json
+
+	assertions = assertion_ids(payload.get("enunciado"))
+	field = "assertions" if assertions else "alternatives"
+	options = payload["options"]
+	schema = {
+		"type": "object", "additionalProperties": False, "required": [field, "correct_options"],
+		"properties": {
+			field: {"type": "array", "items": {
+				"type": "object", "additionalProperties": False, "required": ["item", "verdict", "source_ids", "justification"],
+				"properties": {
+					"item": {"type": "string", "enum": assertions or list(options)},
+					"verdict": {"type": "string", "enum": ["true", "false", "unknown"]},
+					"source_ids": {"type": "array", "items": {"type": "string"}},
+					"justification": {"type": "string", "minLength": 10, "maxLength": 450},
+				},
+			}},
+			"correct_options": {"type": "array", "items": {"type": "string", "enum": list(options)}},
+		},
+	}
+	primary_date = (snapshot.get("reference_dates") or [None])[0]
+	primary_ids = {source["id"] for source in snapshot["sources"] if source.get("reference_date") == primary_date}
+
+	def validate(result):
+		cited_ids = {claim["source_id"] for claim in result["legal_claims"]}
+		return decision_error(payload, result, cited_ids & primary_ids)
+
+	messages = [
+		{"role": "system", "content": (
+			"Resolva a questão pela redação oficial aplicável à data de referência do exame. "
+			"Julgue individualmente cada assertiva numerada (verdade jurídica independente do comando) ou, "
+			"se não houver assertivas numeradas, cada alternativa (true se satisfaz o comando). "
+			"Em justification, explique por que a assertiva é verdadeira ou falsa, ou por que a alternativa "
+			"satisfaz ou não o comando. Associe a cada juízo as citações da fundamentação em legal_claims. "
+			"Se faltar fonte ou o resultado for ambíguo, indique unknown "
+			"e deixe o gabarito vazio. Deduza as letras do confronto entre os juízos e as alternativas. "
+			"Fontes de outra data só podem contextualizar a comparação, sem alterar o gabarito histórico."
+		)},
+		{"role": "user", "content": json.dumps({
+			"enunciado": payload.get("enunciado"), "texto_apoio": payload.get("texto_apoio"),
+			"alternativas": options, "materia": payload.get("materia"), "assunto": payload.get("assunto"),
+			"ano": payload.get("ano"),
+		}, ensure_ascii=False)},
+	]
+	return grounded_json(adapter, messages, "athena_question_decision", schema, 2800, snapshot, validator=validate)
+
+
+def _grounded_question_proposal(
+	doc, settings, adapter, payload, *, feedback="", proposed_correct=None, history=None,
+	jurisdiction=None, reference_date=None, comparison_date=None, manual_sources=None,
+	include_knowledge=True,
+):
+	from trivia_sync.integrations.athena_questions import (
+		draft_error,
+		question_reference_date,
+		question_revision,
+	)
+	from trivia_sync.integrations.athena_research import (
+		ResearchBlocked,
+		citation_summary,
+		grounded_json,
+		research,
+	)
+
+	owner = frappe.session.user
+	base = {
+		"name": doc.name,
+		"grounded_review": True,
+		"current_correct_options": payload.get("correct_options") or [],
+		"answer_key_pending": bool(payload.get("answer_key_pending")),
+		"model": adapter.model,
+	}
+	snapshot = None
+	stored = None
+	jurisdiction = str(jurisdiction or "auto").strip().lower()
+	if jurisdiction not in {"auto", "federal", "amazonas", "manaus", "outra"}:
+		frappe.throw("Escolha a jurisdição da pesquisa jurídica.")
+	try:
+		if isinstance(manual_sources, str):
+			manual_sources = json.loads(manual_sources)
+		if manual_sources is not None and (
+			not isinstance(manual_sources, list) or len(manual_sources) > 12
+			or any(not isinstance(entry, dict) for entry in manual_sources)
+		):
+			raise ValueError
+		reference_date, exam_year = question_reference_date(payload, reference_date)
+		if comparison_date:
+			comparison_date, _ = question_reference_date({}, comparison_date)
+	except (ValueError, TypeError):
+		frappe.throw("Informe datas válidas e até 12 fontes oficiais em uma lista válida.")
+	try:
+		snapshot = research(
+			settings, adapter, owner=owner, kind="question", subject=doc.name,
+			context=json.dumps(
+				{key: payload[key] for key in ("enunciado", "options", "materia", "assunto", "orgao", "texto_apoio") if key in payload}
+				| ({"questao_do_revisor": feedback} if feedback else {}),
+				ensure_ascii=False,
+			),
+			jurisdiction=jurisdiction, reference_date=reference_date,
+			historical_year=exam_year, comparison_date=comparison_date, manual_sources=manual_sources,
+		)
+		if snapshot["status"] != "ready":
+			raise ResearchBlocked(" ".join(snapshot.get("gaps") or []) or "Faltam fontes oficiais para decidir a questão.")
+		decision = _grounded_question_decision(adapter, payload, snapshot)
+		decision_model = (getattr(adapter, "last_call_metadata", None) or {}).get("model") or adapter.model
+		correct = decision["correct_options"]
+		verified_payload = {**payload, "correct_option": correct[0], "correct_options": correct, "answer_key_pending": False}
+
+		if feedback:
+			messages, schema, _ = _build_review_debate_messages(payload, feedback, proposed_correct, history)
+			name = "athena_question_grounded_debate"
+		else:
+			messages, schema, _ = _build_full_enrich_messages(verified_payload)
+			name = "athena_question_grounded_analysis"
+
+		messages.append({"role": "user", "content": json.dumps({
+			"decisao_independente_verificada": decision,
+			"instrucao": (
+				"Respeite o gabarito verificado e fundamente cada explicação pelos trechos oficiais. "
+				"Para as alternativas combinatórias, mencione na explicação somente as assertivas que constam nela. "
+				"Separe qualquer diferença de redação entre a data da prova e a data de comparação. "
+				"O comentário do professor, a réplica, o histórico da conversa e o gabarito cadastrado são contexto editorial."
+			),
+		}, ensure_ascii=False)})
+
+		def validate(result):
+			if feedback:
+				if result.get("review_outcome") == "needs_evidence":
+					return "A argumentação ainda exige evidências adicionais."
+				if sorted(result.get("recommended_correct_options") or []) != sorted(correct):
+					return "A recomendação diverge da decisão jurídica independente."
+			elif result.get("evidence_status") != "supported":
+				return "A explicação carece de evidências suficientes."
+			return draft_error(payload, result)
+
+		draft = grounded_json(adapter, messages, name, schema, 3500, snapshot, validator=validate)
+		draft_model = (getattr(adapter, "last_call_metadata", None) or {}).get("model") or adapter.model
+		stars = draft["difficulty_stars"]
+		proposal_id = uuid.uuid4().hex
+		proposal = {
+			**base,
+			"proposal_id": proposal_id,
+			"model": draft_model,
+			"decision_model": decision_model,
+			"review_outcome": draft.get("review_outcome", "review_ready"),
+			"recommended_correct_options": correct,
+			"option_explanations": draft["option_explanations"],
+			"ai_reply": draft.get("ai_reply") or draft.get("general_explanation"),
+			"evidence_summary": draft.get("evidence_summary") or "",
+			"evidence_limitations": draft.get("evidence_limitations") or "",
+			"difficulty_stars": stars,
+			"difficulty_label": DIFFICULTY_LABELS[stars],
+			"reason": draft["reason"],
+			"assertion_judgments": decision.get("assertions") or decision.get("alternatives") or [],
+			"evidence": citation_summary(snapshot),
+			"reference_dates": snapshot.get("reference_dates", []),
+			"legal_claims": [*decision["legal_claims"], *draft["legal_claims"]],
+		}
+		enrichment = {}
+		concepts = []
+		if not feedback:
+			enrichment = {**draft, "model": draft_model, "difficulty_label": DIFFICULTY_LABELS[stars]}
+			proposal["learning_objective"] = draft["learning_objective"]
+			proposal["topics"] = draft["topics"]
+			if include_knowledge:
+				knowledge_messages, knowledge_schema = _build_knowledge_concepts_messages({
+					**verified_payload, "learning_objective": draft["learning_objective"], "topics": draft["topics"],
+				})
+				try:
+					knowledge = grounded_json(
+						adapter, knowledge_messages, "athena_question_grounded_knowledge",
+						knowledge_schema, 3500, snapshot, allow_no_claims=True,
+						validator=lambda result: (
+							"Vincule os conceitos jurídicos a trechos oficiais."
+							if result["concepts"] and not result["legal_claims"] else None
+						),
+					)
+				except ResearchBlocked as exc:
+					proposal["knowledge_limitation"] = str(exc)
+				else:
+					concepts = knowledge["concepts"]
+					proposal["knowledge_concepts"] = concepts
+					proposal["legal_claims"].extend(knowledge["legal_claims"])
+					proposal["knowledge_limitation"] = knowledge["limitations"]
+		stored = {
+			"proposal": proposal, "revision": question_revision(doc, payload),
+			"snapshot_id": snapshot["id"], "snapshot_digest": snapshot["digest"],
+			"enrichment": enrichment, "concepts": concepts,
+		}
+	except ResearchBlocked as exc:
+		proposal = {
+			**base,
+			"review_outcome": "needs_evidence",
+			"recommended_correct_options": [],
+			"ai_reply": "A pesquisa jurídica ainda não sustenta uma revisão desta questão.",
+			"evidence_limitations": str(exc),
+			"evidence": citation_summary(snapshot) if snapshot else [],
+			"reference_dates": snapshot.get("reference_dates", []) if snapshot else [],
+		}
+	def publish_proposal():
+		cache = frappe.cache()
+		if stored:
+			key = _question_proposal_key(owner, doc.name, proposal["proposal_id"])
+			cache.set_value(key, stored, expires_in_sec=86400)
+		cache.set_value(_question_proposal_key(owner, doc.name), proposal, expires_in_sec=86400)
+
+	frappe.db.after_commit.add(publish_proposal)
+	return proposal
 
 
 def _apply_difficulty_fields(doc, data):
@@ -1608,13 +1859,16 @@ def draft_question_option_explanations(question_name: str):
 	if not settings.ai_enabled:
 		frappe.throw("Enable AI enrichment in settings before generating explanation drafts.")
 	doc = frappe.get_doc("LMS Question", question_name)
+	payload = _question_payload(doc)
+	if _requires_question_research(settings, payload):
+		return _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload, include_knowledge=False)
 	if getattr(doc, "trivia_answer_key_pending", 0):
 		frappe.throw(
 			"Esta questão está com gabarito pendente (Answer key pending). "
 			"Informe ou confirme o gabarito primeiro (ou use 'Contestar / Réplica (IA)') para evitar explicações baseadas no marcador provisório."
 		)
 	adapter = get_ai_adapter(settings)
-	draft = adapter.draft_option_explanations(_question_payload(doc))
+	draft = adapter.draft_option_explanations(payload)
 	if draft["explanations"]:
 		apply_explanations_to_lms_question(doc, draft["explanations"])
 		doc.save(ignore_permissions=True)
@@ -1631,6 +1885,8 @@ def enrich_question_doc(doc, settings_doc=None):
 	settings_doc = settings_doc or frappe.get_single("Trivia Sync Settings")
 	adapter = get_ai_adapter(settings_doc)
 	payload = _question_payload(doc)
+	if _requires_question_research(settings_doc, payload):
+		return _grounded_question_proposal(doc, settings_doc, adapter, payload, include_knowledge=False)
 	result = adapter.enrich(payload)
 	_apply_difficulty_fields(doc, result)
 	_apply_presentation_fields(doc, result)
@@ -1646,6 +1902,8 @@ def enrich_single_question_difficulty(question_name: str):
 		frappe.throw("Enable AI enrichment in settings before classifying difficulty.")
 	doc = frappe.get_doc("LMS Question", question_name)
 	result = enrich_question_doc(doc, settings)
+	if result.get("grounded_review"):
+		return result
 	return {
 		"name": doc.name,
 		"difficulty_stars": result["difficulty_stars"],
@@ -1663,6 +1921,8 @@ def extract_question_knowledge(question_name: str):
 		frappe.throw("Enable AI enrichment in settings before extracting knowledge concepts.")
 	doc = frappe.get_doc("LMS Question", question_name)
 	payload = _question_payload(doc)
+	if _requires_question_research(settings, payload):
+		return _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload)
 	try:
 		payload["topics"] = json.loads(getattr(doc, "trivia_ai_topics", None) or "[]")
 	except (TypeError, ValueError):
@@ -1685,6 +1945,8 @@ def enrich_question_full(question_name: str):
 		frappe.throw("Enable AI enrichment in settings before enriching questions.")
 	doc = frappe.get_doc("LMS Question", question_name)
 	payload = _question_payload(doc)
+	if _requires_question_research(settings, payload):
+		return _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload)
 	pending_key = bool(payload.get("answer_key_pending"))
 	try:
 		from trivia_sync.integrations.reconciliation import candidate_syllabus_topics
@@ -1754,34 +2016,61 @@ def _publish_athena_progress(question_name: str, payload: dict[str, Any]) -> Non
 		pass
 
 
-def get_question_analysis_status(question_name: str) -> dict[str, Any]:
+def get_question_analysis_status(question_name: str, review_request_id: str | None = None) -> dict[str, Any]:
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
+	if review_request_id:
+		if not isinstance(review_request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", review_request_id):
+			return {"status": "expired"}
+		key = _question_proposal_key(frappe.session.user, question_name, f"debate:{review_request_id}")
+		return frappe.cache().get_value(key) or {"status": "expired"}
 	try:
 		state = frappe.cache().get_value(_athena_progress_key(question_name))
+		proposal = frappe.cache().get_value(_question_proposal_key(frappe.session.user, question_name))
+		if isinstance(proposal, dict) and (not state or state.get("status") not in ("queued", "running")):
+			proposal_id = proposal.get("proposal_id")
+			if not proposal_id or frappe.cache().get_value(_question_proposal_key(frappe.session.user, question_name, proposal_id)):
+				return {"question_name": question_name, "status": "review", "proposal": proposal}
 		if isinstance(state, dict):
+			if state.get("status") == "review":
+				return {"question_name": question_name, "status": "review_unavailable"}
 			return state
 	except Exception:
 		pass
 	return {"question_name": question_name, "status": "idle", "stage": 0, "total_stages": 2}
 
 
-def enrich_question_core_stage(question_name: str, chain_knowledge: bool = False) -> dict[str, Any]:
+def enrich_question_core_stage(
+	question_name: str, chain_knowledge: bool = False, grounded_required: bool = False,
+) -> dict[str, Any]:
 	"""Stage 1 of consecutive Athena analysis: difficulty, topics, scope, formatting, explanations."""
 	_publish_athena_progress(
 		question_name,
 		{
 			"status": "running",
 			"stage": 1,
-			"total_stages": 2,
-			"message": "Etapa 1/2 · Analisando enunciado, dificuldade, escopo e explicações...",
+			"total_stages": 1 if grounded_required else 2,
+			"message": (
+				"Athena · Pesquisando e verificando fontes oficiais..."
+				if grounded_required else "Etapa 1/2 · Analisando enunciado, dificuldade, escopo e explicações..."
+			),
 		},
 	)
 	try:
+		from trivia_sync.integrations.athena_research import enabled
+
 		settings = frappe.get_single("Trivia Sync Settings")
 		if not settings.ai_enabled:
 			raise AIEnrichmentError("Enable AI enrichment in settings before enriching questions.")
+		if grounded_required and not enabled(settings):
+			raise AIEnrichmentError("A pesquisa jurídica da Athena está desativada. Análise interrompida.")
 		doc = frappe.get_doc("LMS Question", question_name)
 		payload = _question_payload(doc)
+		if grounded_required or _requires_question_research(settings, payload):
+			proposal = _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload)
+			frappe.db.after_commit.add(lambda: _publish_athena_progress(
+				question_name, {"status": "review", "stage": 1, "total_stages": 1},
+			))
+			return proposal
 		pending_key = bool(payload.get("answer_key_pending"))
 		try:
 			from trivia_sync.integrations.reconciliation import candidate_syllabus_topics
@@ -1874,6 +2163,12 @@ def enrich_question_knowledge_stage(question_name: str, context: dict[str, Any] 
 			raise AIEnrichmentError("Enable AI enrichment in settings before enriching questions.")
 		doc = frappe.get_doc("LMS Question", question_name)
 		payload = _question_payload(doc)
+		if _requires_question_research(settings, payload):
+			proposal = _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload)
+			frappe.db.after_commit.add(lambda: _publish_athena_progress(
+				question_name, {"status": "review", "stage": 2, "total_stages": 2},
+			))
+			return proposal
 		ctx = context or {}
 		adapter = get_ai_adapter(settings)
 		from trivia_sync.integrations.knowledge import link_knowledge_concepts
@@ -1918,13 +2213,16 @@ def enqueue_question_full_analysis(question_name: str) -> dict[str, Any]:
 	settings = frappe.get_single("Trivia Sync Settings")
 	if not settings.ai_enabled:
 		frappe.throw("Enable AI enrichment in settings before enriching questions.")
+	doc = frappe.get_doc("LMS Question", question_name)
+	grounded_required = _requires_question_research(settings, _question_payload(doc))
+	total_stages = 1 if grounded_required else 2
 	_publish_athena_progress(
 		question_name,
 		{
 			"status": "queued",
 			"stage": 1,
-			"total_stages": 2,
-			"message": "Athena · Etapa 1/2 enfileirada...",
+			"total_stages": total_stages,
+			"message": "Athena · Pesquisa jurídica enfileirada..." if grounded_required else "Athena · Etapa 1/2 enfileirada...",
 		},
 	)
 	job = frappe.enqueue(
@@ -1933,15 +2231,47 @@ def enqueue_question_full_analysis(question_name: str) -> dict[str, Any]:
 		timeout=600,
 		question_name=question_name,
 		chain_knowledge=True,
+		grounded_required=grounded_required,
 	)
 	return {
 		"status": "queued",
-		"mode": "consecutive_jobs",
+		"mode": "grounded_review" if grounded_required else "consecutive_jobs",
 		"stage": 1,
-		"total_stages": 2,
+		"total_stages": total_stages,
 		"question_name": question_name,
 		"job_id": getattr(job, "id", None),
 	}
+
+
+def run_grounded_question_debate(question_name, review_request_id, include_general_comment, **options):
+	from trivia_sync.integrations.athena_research import enabled
+
+	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
+	key = _question_proposal_key(frappe.session.user, question_name, f"debate:{review_request_id}")
+	cache = frappe.cache()
+	cache.set_value(key, {"status": "running"}, expires_in_sec=900)
+	try:
+		settings = frappe.get_single("Trivia Sync Settings")
+		if not settings.ai_enabled or not enabled(settings):
+			cache.set_value(
+				key,
+				{"status": "error", "message": "A pesquisa jurídica da Athena está desativada. Ative-a antes de reenviar a réplica."},
+				expires_in_sec=900,
+			)
+			return
+		doc = frappe.get_doc("LMS Question", question_name)
+		payload = _question_payload(doc, include_teacher_comment=include_general_comment)
+		proposal = _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload, **options)
+		frappe.db.after_commit.add(lambda: cache.set_value(
+			key, {"status": "done", "proposal": proposal}, expires_in_sec=900,
+		))
+	except Exception:
+		cache.set_value(
+			key,
+			{"status": "error", "message": "A revisão jurídica falhou. Confira os dados e envie a réplica novamente."},
+			expires_in_sec=900,
+		)
+		raise
 
 
 def review_question_with_feedback(
@@ -1950,6 +2280,11 @@ def review_question_with_feedback(
 	proposed_correct: str | list[str] | None = None,
 	history: str | list[dict[str, str]] | None = None,
 	include_general_comment: bool = True,
+	jurisdiction: str | None = None,
+	reference_date: str | None = None,
+	comparison_date: str | None = None,
+	manual_sources: str | list | None = None,
+	run_async: bool = False,
 ) -> dict[str, Any]:
 	"""Run an interactive Réplica/Tréplica review with the AI without mutating the question yet."""
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
@@ -1983,8 +2318,27 @@ def review_question_with_feedback(
 		elif isinstance(history, list):
 			parsed_history = history
 
-	adapter = get_ai_adapter(settings)
-	review = adapter.review_with_feedback(
+	parsed_history = [turn for turn in parsed_history if isinstance(turn, dict)] if isinstance(parsed_history, list) else []
+	requested = bool(reference_date or comparison_date or jurisdiction not in (None, "", "auto")
+		or (manual_sources and manual_sources != "[]"))
+	if _requires_question_research(settings, payload, cleaned_feedback, requested=requested):
+		options = {
+			"feedback": cleaned_feedback, "proposed_correct": parsed_proposed, "history": parsed_history,
+			"jurisdiction": jurisdiction, "reference_date": reference_date, "comparison_date": comparison_date,
+			"manual_sources": manual_sources,
+		}
+		if run_async:
+			request_id = uuid.uuid4().hex
+			key = _question_proposal_key(frappe.session.user, question_name, f"debate:{request_id}")
+			frappe.cache().set_value(key, {"status": "queued"}, expires_in_sec=900)
+			frappe.enqueue(
+				"trivia_sync.integrations.ai_enricher.run_grounded_question_debate",
+				queue="long", timeout=600, question_name=question_name, review_request_id=request_id,
+				include_general_comment=include_general_comment, **options,
+			)
+			return {"status": "queued", "review_request_id": request_id}
+		return _grounded_question_proposal(doc, settings, get_ai_adapter(settings), payload, **options)
+	review = get_ai_adapter(settings).review_with_feedback(
 		payload,
 		reviewer_feedback=cleaned_feedback,
 		proposed_correct=parsed_proposed,
@@ -2000,16 +2354,59 @@ def review_question_with_feedback(
 
 def apply_question_ai_review(
 	question_name: str,
-	correct_options: str | list[str],
-	option_explanations: str | dict[str, str],
+	correct_options: str | list[str] | None = None,
+	option_explanations: str | dict[str, str] | None = None,
 	difficulty_stars: int | None = None,
 	difficulty_label: str | None = None,
 	reason: str | None = None,
 	model: str | None = None,
+	proposal_id: str | None = None,
 ) -> dict[str, Any]:
 	"""Apply an approved AI review (answer key, per-option explanations, difficulty) to LMS Question."""
+	from trivia_sync.integrations.athena_research import enabled
+
 	frappe.only_for(("System Manager", "Trivia Editor", "Trivia Reviewer", "Trivia Integrator"))
-	doc = frappe.get_doc("LMS Question", question_name)
+	settings = frappe.get_single("Trivia Sync Settings")
+	stored = None
+	if proposal_id:
+		if not isinstance(proposal_id, str) or not re.fullmatch(r"[a-f0-9]{32}", proposal_id):
+			frappe.throw("Proposta jurídica inválida.")
+		owner = frappe.session.user
+		cache = frappe.cache()
+		proposal_key = _question_proposal_key(owner, question_name, proposal_id)
+		if not settings.ai_enabled or not enabled(settings):
+			cache.delete_value(proposal_key)
+			frappe.throw("A pesquisa jurídica está desativada. Ative-a e gere uma nova proposta.")
+		stored = cache.get_value(proposal_key)
+		if not stored:
+			frappe.throw("A proposta jurídica expirou ou pertence a outra revisão. Gere uma nova proposta.")
+	doc = frappe.get_doc("LMS Question", question_name, **({"for_update": True} if stored else {}))
+	payload = _question_payload(doc, lock_supporting_text=bool(stored))
+	if stored:
+		from trivia_sync.integrations.athena_questions import question_revision
+		from trivia_sync.integrations.athena_research import (
+			ResearchBlocked,
+			load_snapshot,
+			record_review_evidence,
+		)
+
+		if question_revision(doc, payload) != stored["revision"]:
+			frappe.throw("A questão ou o texto de apoio mudou depois da pesquisa. Gere uma nova proposta.")
+		try:
+			snapshot = load_snapshot(stored["snapshot_id"], owner=owner, kind="question", subject=question_name)
+			if not snapshot or snapshot["status"] != "ready" or snapshot["digest"] != stored["snapshot_digest"]:
+				raise ResearchBlocked("As fontes da proposta precisam ser verificadas novamente.")
+		except ResearchBlocked as exc:
+			frappe.throw(str(exc))
+		proposal = stored["proposal"]
+		correct_options = proposal["recommended_correct_options"]
+		option_explanations = proposal["option_explanations"]
+		difficulty_stars = proposal["difficulty_stars"]
+		difficulty_label = proposal["difficulty_label"]
+		reason = proposal["reason"]
+		model = proposal["model"]
+	elif _requires_question_research(settings, payload):
+		frappe.throw("Aplique uma proposta jurídica verificada pela Athena para revisar esta questão.")
 	if isinstance(correct_options, str):
 		try:
 			parsed_corr = json.loads(correct_options)
@@ -2050,7 +2447,28 @@ def apply_question_ai_review(
 	doc.trivia_ai_enriched_at = frappe.utils.now_datetime()
 
 	apply_explanations_to_lms_question(doc, explanations)
+	if stored and stored["enrichment"]:
+		data = stored["enrichment"]
+		_apply_difficulty_fields(doc, data)
+		doc.trivia_ai_comment = data["general_explanation"]
+		_safe_apply_ai_topics(
+			doc, topics=data["topics"],
+			suggested_materia=data.get("suggested_materia"), suggested_assunto=data.get("suggested_assunto"),
+			syllabus_topic_names=data.get("syllabus_topic_ids") or [],
+		)
+	if stored and stored["concepts"]:
+		from trivia_sync.integrations.knowledge import link_knowledge_concepts
+
+		link_knowledge_concepts(doc, stored["concepts"], ai_model=model)
+		_refresh_question_html(doc)
+	if stored:
+		record = record_review_evidence(
+			snapshot, owner=owner, kind="question", subject=question_name, claims=proposal["legal_claims"],
+		)
+		doc.trivia_athena_evidence = record["id"]
 	doc.save(ignore_permissions=True)
+	if stored:
+		frappe.db.after_commit.add(lambda: cache.delete_value(proposal_key))
 	return {
 		"name": doc.name,
 		"correct_options": sorted(chosen),
@@ -2141,7 +2559,7 @@ def enrich_questions_batch(
 		save_run_checkpoint(run_id, ckpt, summary=run.current_operation)
 	frappe.db.commit()
 
-	result = {"processed": 0, "enriched": 0, "skipped": 0, "errors": 0, "run": run_id}
+	result = {"processed": 0, "enriched": 0, "skipped": 0, "errors": 0, "run": run_id, "proposed": 0, "needs_evidence": 0}
 	provider_rate_limited = False
 	try:
 		for name in targets:
@@ -2154,6 +2572,23 @@ def enrich_questions_batch(
 				doc = frappe.get_doc("LMS Question", name)
 				payload = _question_payload(doc)
 				if not payload.get("options"):
+					result["skipped"] += 1
+				elif _requires_question_research(settings, payload):
+					has_explanations = _has_all_lms_explanations(doc)
+					has_difficulty = bool(getattr(doc, "trivia_ai_enriched_at", None))
+					has_knowledge = bool(getattr(doc, "trivia_knowledge_pages", None))
+					already_complete = {
+						"difficulty": has_difficulty,
+						"explanations": has_explanations,
+						"knowledge": has_knowledge,
+						"full": has_difficulty and has_explanations and (not include_knowledge or has_knowledge),
+					}[mode]
+					if force or not already_complete:
+						proposal = _grounded_question_proposal(
+							doc, settings, adapter, payload,
+							include_knowledge=mode == "knowledge" or (mode == "full" and include_knowledge),
+						)
+						result["proposed" if proposal.get("proposal_id") else "needs_evidence"] += 1
 					result["skipped"] += 1
 				elif mode == "difficulty":
 					if not force and getattr(doc, "trivia_ai_enriched_at", None):
@@ -2265,7 +2700,13 @@ def enrich_questions_batch(
 		if provider_rate_limited:
 			run.current_operation = f"Lote pausado (HTTP 429 do provedor). {len(completed_names)}/{len(targets)} concluídas. Retome após a liberação da cota."
 		else:
-			run.current_operation = f"Concluído: {result['enriched']} analisada(s), {result['skipped']} ignorada(s), {result['errors']} erro(s)"[:140]
+			run.current_operation = (
+				f"Concluído: {result['enriched']} analisada(s), {result['skipped']} sem alterações, {result['errors']} erro(s)"
+				+ (
+					f". Jurídicas: {result['proposed']} proposta(s), {result['needs_evidence']} sem fontes suficientes"
+					if result["proposed"] or result["needs_evidence"] else ""
+				)
+			)[:140]
 	except Exception as exc:
 		tb = frappe.get_traceback()
 		frappe.log_error(tb, f"Trivia Sync · AI batch ({mode})")

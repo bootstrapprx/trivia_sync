@@ -29,6 +29,7 @@
 				useTeacherMaterials: message.use_teacher_materials,
 				includeQuiz: message.include_quiz,
 				initialBlueprint: message.blueprint,
+				initialResearch: message,
 				cachedLessonsCount: message.cached_lessons_count || 0,
 				reuseFromRun: runName,
 				onCreated,
@@ -37,15 +38,24 @@
 	};
 
 	window.trivia_sync.openAthenaCourseBuilder = (options = {}) => {
+		const initialResearch = options.initialResearch || {};
+		const researchOptions = initialResearch.research_options || {};
+		let researchEnabled = false;
+		let planning = false;
+		let acceptedResearchControls;
 		let currentPlan = options.initialBlueprint
 			? {
 					blueprint: JSON.parse(JSON.stringify(options.initialBlueprint)),
-					bank_candidates: (options.initialBlueprint.recommended_question_names || []).map((qName) => ({
+					bank_candidates: initialResearch.bank_candidates?.length ? initialResearch.bank_candidates
+						: (options.initialBlueprint.recommended_question_names || []).map((qName) => ({
 						name: qName,
 						qcode: qName,
 						title: __("Questão selecionada anteriormente"),
 					})),
-					model: "checkpoint",
+					research_run: initialResearch.research_run,
+					evidence: initialResearch.evidence,
+					gaps: initialResearch.gaps,
+					model: initialResearch.model || "checkpoint",
 					cachedLessonsCount: options.cachedLessonsCount || 0,
 			  }
 			: null;
@@ -136,6 +146,54 @@
 					default: options.includeQuiz !== undefined ? options.includeQuiz : 1,
 				},
 				{
+					fieldname: "sec_research",
+					fieldtype: "Section Break",
+					label: __("Pesquisa jurídica"),
+				},
+				{
+					fieldname: "jurisdiction",
+					fieldtype: "Select",
+					label: __("Jurisdição"),
+					options: [
+						{ label: __("Detectar pelo tema"), value: "auto" },
+						{ label: __("Federal"), value: "federal" },
+						{ label: __("Amazonas"), value: "amazonas" },
+						{ label: __("Manaus"), value: "manaus" },
+						{ label: __("Outra, com fontes manuais"), value: "outra" },
+					],
+					default: researchOptions.jurisdiction || "auto",
+				},
+				{
+					fieldname: "reference_date",
+					fieldtype: "Date",
+					label: __("Data de referência"),
+					default: researchOptions.reference_date || "",
+					description: __("Em branco usa a data de hoje. Para pesquisar a redação histórica, indique a data aplicável."),
+				},
+				{
+					fieldname: "comparison_date",
+					fieldtype: "Date",
+					label: __("Data posterior para comparação (opcional)"),
+					default: researchOptions.comparison_date || "",
+				},
+				{
+					fieldname: "manual_sources",
+					fieldtype: "Table",
+					label: __("Fontes oficiais adicionais"),
+					data: researchOptions.manual_sources || [],
+					description: __("Para consultar uma redação histórica, acrescente o trecho conferido ou indique um PDF privado da publicação oficial."),
+					fields: [
+						{ fieldname: "url", fieldtype: "Data", label: __("URL oficial"), in_list_view: 1, reqd: 1 },
+						{ fieldname: "locator", fieldtype: "Data", label: __("Artigo ou página"), in_list_view: 1, reqd: 1 },
+						{ fieldname: "reference_date", fieldtype: "Date", label: __("Data da redação"), in_list_view: 1 },
+						{ fieldname: "title", fieldtype: "Data", label: __("Título e identificação da norma") },
+						{ fieldname: "edition", fieldtype: "Data", label: __("Edição ou período de vigência"), reqd: 1 },
+						{ fieldname: "attested", fieldtype: "Check", label: __("Conferi a redação oficial aplicável à data") },
+						{ fieldname: "text", fieldtype: "Small Text", label: __("Trecho conferido na publicação") },
+						{ fieldname: "file", fieldtype: "Link", options: "File", label: __("PDF privado em Arquivos") },
+					],
+				},
+				{
 					fieldname: "sec_blueprint",
 					fieldtype: "Section Break",
 					label: __("Ementa Planejada pela Athena"),
@@ -148,12 +206,18 @@
 			],
 			primary_action_label: __("1. Planejar Ementa com a Athena"),
 			primary_action(values) {
+				if (planning) return;
 				const seed = (values.seed_question || "").trim();
 				const promptText = (values.prompt || "").trim();
 				if (!seed && !promptText) {
 					frappe.msgprint(__("Selecione uma questão-base ou digite uma pergunta/tema norteador."));
 					return;
 				}
+				planning = true;
+				const requestedResearchControls = researchControlValues();
+				const manualSources = manualSourceRows();
+				const supplyResearch = researchEnabled && Boolean(currentPlan?.research_run || values.jurisdiction !== "auto"
+					|| values.reference_date || values.comparison_date || manualSources.length);
 				frappe.call({
 					method: "trivia_sync.api.plan_athena_course",
 					freeze: true,
@@ -164,18 +228,76 @@
 						level: values.level || "180",
 						methodology: values.methodology || null,
 						use_teacher_materials: values.use_teacher_materials ? 1 : 0,
+						target_course: values.target_course || null,
+						include_quiz: values.include_quiz ? 1 : 0,
+						...(supplyResearch ? {
+							jurisdiction: values.jurisdiction,
+							reference_date: values.reference_date,
+							comparison_date: values.comparison_date,
+							manual_sources: manualSources.length ? JSON.stringify(manualSources) : null,
+							edited_blueprint: currentPlan?.research_run ? JSON.stringify(currentPlan.blueprint) : null,
+						} : {}),
 					},
-				}).then(({ message }) => {
+				}).then(async ({ message }) => {
+					if (message?.run) {
+						const alert = renderPlanProgress(message.run);
+						message = await waitForCoursePlan(message.run, alert);
+					}
 					if (!message?.blueprint) return;
-					currentPlan = {
-						blueprint: JSON.parse(JSON.stringify(message.blueprint)),
-						bank_candidates: message.bank_candidates || [],
-						model: message.model || "",
-					};
+					currentPlan = message;
+					acceptedResearchControls = requestedResearchControls;
 					renderBlueprintEditor();
+				}).finally(() => {
+					planning = false;
 				});
 			},
 		});
+
+		const researchControlNames = ["jurisdiction", "reference_date", "comparison_date", "manual_sources"];
+		const manualSourceRows = () => (dialog.get_value("manual_sources") || []).map((row) =>
+			Object.fromEntries(
+				["url", "locator", "reference_date", "title", "edition", "attested", "text", "file", "jurisdiction"]
+					.map((key) => [key, row[key] || ""])
+			)
+		);
+		const researchControlValues = () => JSON.stringify([
+			...researchControlNames.slice(0, -1).map((name) => dialog.get_value(name) || ""),
+			manualSourceRows(),
+		]);
+
+		const renderPlanProgress = (runName) => {
+			const panel = dialog.fields_dict.blueprint_html.$wrapper;
+			const alert = $('<div class="alert alert-info py-2 small" role="status"></div>');
+			alert.text(__("Pesquisando fontes oficiais. Execução {0}", [runName]));
+			panel.empty().append(alert);
+			return alert;
+		};
+
+		const waitForCoursePlan = async (runName, alert) => {
+			while (dialog.display) {
+				await new Promise((resolve) => setTimeout(resolve, 3500));
+				if (!dialog.display) return null;
+				const { message: run } = await frappe.call({
+					method: "trivia_sync.api.get_athena_course_run_status", args: { run_name: runName },
+				});
+				alert.text(run.current_operation || __("Pesquisando fontes oficiais"));
+				if (run.status === "Completed" || run.status === "Blocked") {
+					const { message } = await frappe.call({
+						method: "trivia_sync.api.get_saved_athena_course_blueprint", args: { run_name: runName },
+					});
+					return message;
+				}
+				if (["Failed", "Error"].includes(run.status)) {
+					alert.removeClass("alert-info").addClass("alert-warning").text(
+						__("A pesquisa foi interrompida. Consulte a execução {0} no Dashboard.", [runName])
+					);
+					return null;
+				}
+			}
+			return null;
+		};
+
+		const sourceLabel = (source) => [source.title, source.locator, source.reference_date].filter(Boolean).join(" · ");
 
 		const countLessons = (bp) =>
 			(bp?.chapters || []).reduce((acc, ch) => acc + ((ch.lessons || []).length), 0);
@@ -188,6 +310,27 @@
 			const totalLessons = countLessons(bp);
 			const targetCourse = (dialog.get_value("target_course") || "").trim();
 
+			const gaps = currentPlan.gaps || [];
+			const evidence = currentPlan.evidence || [];
+			const sources = new Map(evidence.map((source) => [source.id, source]));
+			const sourcesHtml = currentPlan.research_run ? `
+				<div class="mb-3">
+					${gaps.length ? `<div class="alert alert-warning py-2 small">
+						<strong>${__("Ementa salva. Revise o escopo ou acrescente fontes e pesquise novamente.")}</strong>
+						<ul class="mb-0">${gaps.map((gap) => `<li>${esc(gap)}</li>`).join("")}</ul>
+					</div>` : ""}
+					${evidence.length ? `<details class="small">
+						<summary>${__("Fontes oficiais encontradas")}</summary>
+						<ul class="mb-0">${evidence.map((source) => {
+							const label = esc(sourceLabel(source));
+							const url = String(source.url || "");
+							return `<li>${url.startsWith("https://")
+								? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+								: label}</li>`;
+						}).join("")}</ul>
+					</details>` : ""}
+				</div>` : "";
+
 			const chaptersHtml = (bp.chapters || []).map((ch, cIdx) => {
 				const lessonsHtml = (ch.lessons || []).map((les, lIdx) => `
 					<div class="p-2 mb-2 rounded border" style="background: var(--card-bg);" data-chapter="${cIdx}" data-lesson="${lIdx}">
@@ -197,6 +340,10 @@
 						</div>
 						<input type="text" class="form-control form-control-sm text-muted" data-edit="lesson-objective" data-chapter="${cIdx}" data-lesson="${lIdx}" value="${esc(les.objective || "")}" placeholder="${esc(__("Objetivo da aula"))}">
 						<input type="text" class="form-control form-control-sm mt-1" data-edit="lesson-retrieval" data-chapter="${cIdx}" data-lesson="${lIdx}" value="${esc(les.retrieval || "")}" placeholder="${esc(__("Prática planejada (opcional)"))}" aria-label="${esc(__("Prática planejada"))}">
+						${(les.legal_points || []).map((point) => `<p class="small text-muted mb-1">
+							${esc(point.point)} · ${esc(point.source_ids.map((id) => sources.get(id)?.locator).filter(Boolean).join(", ")
+								|| __("Evidência insuficiente"))}
+						</p>`).join("")}
 					</div>
 				`).join("");
 
@@ -258,6 +405,7 @@
 						<input id="athena-learning-outcome" type="text" class="form-control form-control-sm" data-edit="learning-outcome" value="${esc(bp.learning_outcome || "")}">
 						${bp.source_limitations ? `<p class="small text-muted mt-2 mb-0">${esc(bp.source_limitations)}</p>` : ""}
 					</div>
+					${sourcesHtml}
 					<div class="mb-2 d-flex justify-content-between align-items-center">
 						<strong class="small text-uppercase text-muted">${__("Capítulos & Aulas")}</strong>
 						<button type="button" class="btn btn-xs btn-default" data-action="add-chapter">${__("+ Adicionar capítulo")}</button>
@@ -280,10 +428,11 @@
 
 					<div class="pt-3 border-top d-flex flex-wrap justify-content-between align-items-center" style="gap: 12px;">
 						<label class="d-flex align-items-center small mb-0" style="gap: 6px; cursor: pointer;">
-							<input type="checkbox" data-edit="run-in-background" ${defaultBg}>
+							<input type="checkbox" data-edit="run-in-background"
+								${currentPlan.research_run ? "checked disabled" : defaultBg}>
 							<span>${__("Gerar em segundo plano (recomendado para 5+ aulas para evitar timeout)")}</span>
 						</label>
-						<button type="button" class="btn btn-primary btn-sm font-weight-bold" data-action="materialize-course">
+						<button type="button" class="btn btn-primary btn-sm font-weight-bold" data-action="materialize-course" ${gaps.length ? "disabled" : ""}>
 							${targetCourse ? __("2. Gerar e Anexar Capítulos no LMS") : __("2. Gerar Curso Completo em Rascunho")}
 						</button>
 					</div>
@@ -372,7 +521,11 @@
 		});
 
 		wrap.on("click", '[data-action="materialize-course"]', () => {
-			if (!currentPlan) return;
+			if (!currentPlan || planning) return;
+			if (currentPlan.research_run && acceptedResearchControls !== researchControlValues()) {
+				frappe.msgprint(__("Pesquise a ementa novamente para aplicar as alterações de jurisdição, data ou fontes."));
+				return;
+			}
 			const values = dialog.get_values() || {};
 			const runBg = wrap.find('[data-edit="run-in-background"]').is(":checked");
 			const args = {
@@ -385,14 +538,15 @@
 				use_teacher_materials: values.use_teacher_materials ? 1 : 0,
 				include_quiz: values.include_quiz ? 1 : 0,
 				reuse_from_run: options.reuseFromRun || null,
+				research_run: currentPlan.research_run || null,
 			};
 
 			if (runBg) {
-				dialog.hide();
 				frappe.call({
 					method: "trivia_sync.api.enqueue_athena_course",
 					args,
 				}).then(({ message }) => {
+					dialog.hide();
 					const runName = message?.run;
 					const modeNote = message?.executor === "local_thread" ? __("thread local ativa") : __("worker RQ");
 					frappe.show_alert({
@@ -419,12 +573,13 @@
 										indicator: "green",
 									});
 									if (typeof options.onCreated === "function") options.onCreated(st);
-								} else if (st.status === "Failed") {
+								} else if (["Failed", "Error", "Blocked"].includes(st.status)) {
 									clearInterval(watch);
 									frappe.msgprint({
 										title: __("Falha na geração do curso ({0})", [runName]),
 										indicator: "red",
-										message: `<pre class="small" style="white-space: pre-wrap;">${esc(st.error_log || "Verifique os detalhes em Trivia Sync Run.")}</pre>`,
+										message: `<pre class="small" style="white-space: pre-wrap;">${esc(st.error_log || "Verifique os detalhes em Trivia Sync Run.")}</pre>
+											<a href="/app/trivia-sync-run/${encodeURIComponent(runName)}">${__("Abrir execução e editar ementa salva")}</a>`,
 									});
 								}
 							}).catch(() => clearInterval(watch));
@@ -458,7 +613,20 @@
 			});
 		});
 
+		for (const name of ["sec_research", ...researchControlNames]) {
+			dialog.fields_dict[name].df.hidden = 1;
+			dialog.fields_dict[name].refresh();
+		}
+		frappe.call({ method: "trivia_sync.api.athena_course_research_enabled" }).then(({ message }) => {
+			researchEnabled = Boolean(message);
+			if (!researchEnabled) return;
+			for (const name of ["sec_research", ...researchControlNames]) {
+				dialog.fields_dict[name].df.hidden = 0;
+				dialog.fields_dict[name].refresh();
+			}
+		});
 		dialog.show();
+		acceptedResearchControls = researchControlValues();
 		if (currentPlan) {
 			renderBlueprintEditor();
 		}

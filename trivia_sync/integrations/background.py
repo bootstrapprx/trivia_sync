@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta
 import importlib
 import json
 import os
@@ -7,10 +6,10 @@ import threading
 import traceback
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 import frappe
-
 
 _ACTIVE_LOCAL_RUNS: set[str] = set()
 _ACTIVE_LOCK = threading.Lock()
@@ -273,6 +272,8 @@ def is_run_recoverable(run_row: Any) -> bool:
 		return False
 	explicit = get("resumable")
 	operation = str(get("operation") or "")
+	if operation == "Create LMS Course" and status == "Blocked":
+		return False
 	source = str(get("source") or "")
 	if source == "QAPI" and operation in ("QAPI ingestion", "Full QAPI sync", "Pull questions"):
 		return bool(get("resume_operation") or get("parameters_json"))
@@ -284,6 +285,21 @@ def is_run_recoverable(run_row: Any) -> bool:
 	if get("checkpoint_json"):
 		return True
 	return False
+
+
+def _course_job_active(run_name: str) -> bool:
+	try:
+		from frappe.utils.background_jobs import get_job_status
+	except ImportError:
+		return False
+	try:
+		return any(
+			get_job_status(f"{prefix}{run_name}") in {"queued", "started", "deferred", "scheduled"}
+			for prefix in ("athena_course_", "athena_course_plan_", "athena_course_resume_")
+		)
+	except Exception:
+		# Redis failure alone is insufficient evidence to mark a live run orphaned.
+		return True
 
 
 def reconcile_orphaned_runs(stale_minutes: int = 12) -> int:
@@ -329,6 +345,9 @@ def reconcile_orphaned_runs(stale_minutes: int = 12) -> int:
 		age_seconds = (now - ref_time).total_seconds()
 		threshold = stale_minutes * 60 if rq_online else 90
 		if age_seconds < threshold:
+			continue
+		operation = row.get("operation") if isinstance(row, dict) else getattr(row, "operation", None)
+		if operation == "Create LMS Course" and _course_job_active(r_name):
 			continue
 
 		params_raw = row.get("parameters_json") if isinstance(row, dict) else getattr(row, "parameters_json", None)
@@ -404,12 +423,17 @@ def dispatch_background_job(
 	final_job_name = job_name or f"trivia_sync_{uuid.uuid4().hex[:10]}"
 
 	if has_active_rq_worker(queue):
+		identity = (
+			{"job_id": final_job_name, "deduplicate": True}
+			if run_name and final_job_name.startswith("athena_course_")
+			else {"job_name": final_job_name}
+		)
 		job = frappe.enqueue(
 			target,
 			queue=queue,
 			timeout=timeout,
-			job_name=final_job_name,
 			enqueue_after_commit=False,
+			**identity,
 			**call_kwargs,
 		)
 		return {
