@@ -161,11 +161,11 @@ web_include_js = [
 ]
 web_include_css = [
 	"/assets/trivia_sync/css/lms_whitelabel.css?v=1",
-	"/assets/trivia_sync/css/trivia_question.css?v=11",
+	"/assets/trivia_sync/css/trivia_question.css?v=12",
 ]
 app_include_css = [
 	"/assets/trivia_sync/css/lms_whitelabel.css?v=1",
 	"/assets/trivia_sync/css/trivia_sync_onboarding.css",
 	"/assets/trivia_sync/css/trivia_sync_dashboard.css?v=2",
-	"/assets/trivia_sync/css/trivia_question.css?v=11",
+	"/assets/trivia_sync/css/trivia_question.css?v=12",
 ]

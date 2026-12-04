@@ -65,6 +65,35 @@
 			<path d="M18.5 2.5a2.12 2.12 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>`
 		),
 		chevronDown: svgIcon(`<polyline points="6 9 12 15 18 9"/>`, "trivia-icon-chevron"),
+		maximize: svgIcon(
+			`<polyline points="15 3 21 3 21 9"/>
+			<polyline points="9 21 3 21 3 15"/>
+			<line x1="21" y1="3" x2="14" y2="10"/>
+			<line x1="3" y1="21" x2="10" y2="14"/>`
+		),
+		minimize: svgIcon(
+			`<polyline points="4 14 10 14 10 20"/>
+			<polyline points="20 10 14 10 14 4"/>
+			<line x1="14" y1="10" x2="21" y2="3"/>
+			<line x1="3" y1="21" x2="10" y2="14"/>`
+		),
+		panelRight: svgIcon(
+			`<rect x="3" y="3" width="18" height="18" rx="2"/>
+			<line x1="15" y1="3" x2="15" y2="21"/>`
+		),
+		plusSquare: svgIcon(
+			`<rect x="3" y="3" width="18" height="18" rx="2"/>
+			<line x1="12" y1="8" x2="12" y2="16"/>
+			<line x1="8" y1="12" x2="16" y2="12"/>`
+		),
+		bookmark: svgIcon(
+			`<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>`
+		),
+		save: svgIcon(
+			`<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+			<polyline points="17 21 17 13 7 13 7 21"/>
+			<polyline points="7 3 7 8 15 8"/>`
+		),
 	};
 
 	const CURRENCY_TEST_RE = /(?:US|U|R|C|A|NZ|HK|MX|AR|CL|CO|Cr|Cz|NCz)\$|\$(?=\s*\d)/;
@@ -175,10 +204,357 @@
 		return rows;
 	};
 
+	const TEACHER_TEMPLATES = [
+		{
+			id: "ponto-central",
+			label: __("Ponto central"),
+			html: "<h3>1. Ponto central</h3><p>Explique em 2–3 frases o núcleo cobrado pela questão e os dois filtros de leitura para resolver.</p>",
+		},
+		{
+			id: "pegadinha",
+			label: __("Pegadinha da banca"),
+			html: "<h4>Pegadinha da banca</h4><ul><li><strong>O que a banca trocou:</strong> ...</li><li><strong>Como evitar:</strong> ...</li></ul>",
+		},
+		{
+			id: "mapa-comparativo",
+			label: __("Mapa comparativo (tabela)"),
+			html: "<h4>Mapa comparativo</h4><table><thead><tr><th>Critério</th><th>Regra</th><th>Exceção</th></tr></thead><tbody><tr><td>...</td><td>...</td><td>...</td></tr></tbody></table>",
+		},
+		{
+			id: "desafio-aluno",
+			label: __("Desafio para o aluno (Athena)"),
+			html: "<h4>Desafio de fixação</h4><p>Proponha uma pergunta rápida ou caso prático para o aluno responder abaixo e receber a correção da Athena.</p>",
+		},
+	];
+
+	const TEACHER_CALLOUTS = [
+		{
+			id: "atencao",
+			label: __("Atenção"),
+			html: "<blockquote><p><strong>📌 Atenção:</strong> Destaque aqui um ponto crítico de prova.</p></blockquote><p><br></p>",
+		},
+		{
+			id: "base-legal",
+			label: __("Base legal"),
+			html: "<blockquote><p><strong>⚖️ Base legal:</strong> Art. ... da Lei nº ...</p></blockquote><p><br></p>",
+		},
+		{
+			id: "jurisprudencia",
+			label: __("Jurisprudência"),
+			html: "<blockquote><p><strong>🏛️ Jurisprudência:</strong> Entendimento consolidado do STF/STJ...</p></blockquote><p><br></p>",
+		},
+		{
+			id: "dica",
+			label: __("Dica de prova"),
+			html: "<blockquote><p><strong>💡 Dica de prova:</strong> Atalho mental para identificar a resposta correta.</p></blockquote><p><br></p>",
+		},
+	];
+
+	const countWordsAndReadTime = (html) => {
+		const tmp = document.createElement("div");
+		tmp.innerHTML = html || "";
+		const text = (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
+		if (!text) return { words: 0, minutes: 0 };
+		const words = text.split(" ").filter(Boolean).length;
+		return { words, minutes: Math.max(1, Math.ceil(words / 180)) };
+	};
+
+	const insertTeacherSnippet = (frm, html) => {
+		const field = frm.fields_dict.trivia_general_explanation;
+		if (!field) return;
+		const quill = field.quill;
+		if (quill && quill.clipboard && typeof quill.clipboard.dangerouslyPasteHTML === "function") {
+			quill.focus();
+			const range = quill.getSelection(true);
+			const index = range ? range.index : Math.max(0, quill.getLength() - 1);
+			quill.clipboard.dangerouslyPasteHTML(index, html, "user");
+			quill.setSelection(Math.min(quill.getLength() - 1, index + 1), 0, "silent");
+			return;
+		}
+		const current = frm.doc.trivia_general_explanation || "";
+		frm.set_value("trivia_general_explanation", `${current}${html}`);
+	};
+
+	const renderTeacherSidePane = (frm, sidePane) => {
+		if (!sidePane || !sidePane.length) return;
+		const d = frm.doc;
+		const activeTab = sidePane.attr("data-active-tab") || "question";
+		sidePane.find("[data-side-tab]").each((_, btn) => {
+			const $btn = $(btn);
+			$btn.toggleClass("is-active", $btn.attr("data-side-tab") === activeTab);
+		});
+
+		const body = sidePane.find(".trivia-teacher-side-body");
+		if (activeTab === "preview") {
+			const commentHtml = frm.doc.trivia_general_explanation || "";
+			body.html(
+				commentHtml
+					? `<div class="trivia-teacher-preview-card">
+						<div class="trivia-teacher-preview-badge">
+							<span class="trivia-teacher-emblem">${ICONS.teacherPen}</span>
+							<span>${__("Visão do Aluno · Comentário do Professor")}</span>
+						</div>
+						<div class="trivia-teacher-comment-surface trivia-rich-content">${rich(commentHtml)}</div>
+					</div>`
+					: `<div class="text-muted small p-3">${__("Escreva no editor ao lado para visualizar como o comentário aparecerá para o aluno.")}</div>`
+			);
+			typesetSafe(body[0]);
+			return;
+		}
+
+		const optionItems = readOptions(d);
+		const optionsHtml = optionItems.length
+			? optionItems
+				.map(
+					(item) => `
+					<div class="trivia-side-option ${item.correct ? "is-correct" : ""}">
+						<div class="trivia-side-option-head">
+							<span class="trivia-option-letter">${safe(item.letter)}</span>
+							${item.correct ? `<span class="indicator-pill green">${__("Gabarito")}</span>` : ""}
+						</div>
+						<div class="trivia-rich-content">${rich(item.text)}</div>
+					</div>`
+				)
+				.join("")
+			: `<div class="text-muted small">${__("Sem alternativas cadastradas.")}</div>`;
+
+		const cachedSupport = frm._trivia_supporting_text_cache;
+		const supportHtml = d.trivia_texto_apoio
+			? cachedSupport && cachedSupport.name === d.trivia_texto_apoio
+				? `<div class="trivia-side-section">
+					<div class="trivia-side-label">${__("Texto de apoio")}: ${safe(cachedSupport.titulo || cachedSupport.name)}</div>
+					<div class="trivia-side-surface trivia-rich-content">${rich(cachedSupport.conteudo)}</div>
+				</div>`
+				: `<div class="trivia-side-section" data-side-support>
+					<div class="trivia-side-label">${__("Texto de apoio")}</div>
+					<div class="text-muted small">${__("Carregando...")}</div>
+				</div>`
+			: "";
+
+		body.html(`
+			<div class="trivia-side-section">
+				<div class="trivia-side-label">${__("Enunciado")}</div>
+				<div class="trivia-side-surface trivia-rich-content">${d.question ? rich(d.question) : `<span class="text-muted">${__("Sem enunciado.")}</span>`}</div>
+			</div>
+			${supportHtml}
+			<div class="trivia-side-section">
+				<div class="trivia-side-label">${__("Alternativas")}</div>
+				<div class="trivia-side-options">${optionsHtml}</div>
+			</div>
+		`);
+		typesetSafe(body[0]);
+
+		if (d.trivia_texto_apoio && (!cachedSupport || cachedSupport.name !== d.trivia_texto_apoio)) {
+			frappe.call({
+				method: "trivia_sync.api.supporting_text_preview",
+				args: { name: d.trivia_texto_apoio },
+			}).then(({ message }) => {
+				if (message) {
+					frm._trivia_supporting_text_cache = { name: d.trivia_texto_apoio, ...message };
+					if (sidePane.is(":visible") && sidePane.attr("data-active-tab") === "question") {
+						renderTeacherSidePane(frm, sidePane);
+					}
+				}
+			});
+		}
+	};
+
+	const setupTeacherCommentEditor = (frm) => {
+		const field = frm.fields_dict.trivia_general_explanation;
+		const teacherWrapper = field?.$wrapper;
+		if (!teacherWrapper || !teacherWrapper.length) return;
+
+		const inputWrapper = teacherWrapper.find(".control-input-wrapper").first();
+		const controlInput = inputWrapper.find(".control-input").first();
+		if (!inputWrapper.length || !controlInput.length) return;
+
+		teacherWrapper.addClass("trivia-teacher-fullview-host");
+
+		if (!inputWrapper.find(".trivia-teacher-workspace").length) {
+			const workspace = $(`<div class="trivia-teacher-workspace"></div>`);
+			const editorPane = $(`<div class="trivia-teacher-editor-pane"></div>`);
+			const sidePane = $(`
+				<aside class="trivia-teacher-side-pane" data-active-tab="question">
+					<div class="trivia-teacher-side-tabs">
+						<button type="button" class="trivia-side-tab is-active" data-side-tab="question">${__("Questão")}</button>
+						<button type="button" class="trivia-side-tab" data-side-tab="preview">${__("Preview do Aluno")}</button>
+					</div>
+					<div class="trivia-teacher-side-body"></div>
+				</aside>
+			`);
+			controlInput.after(workspace);
+			editorPane.append(controlInput);
+			workspace.append(editorPane, sidePane);
+		}
+
+		if (!inputWrapper.find(".trivia-teacher-toolbar").length) {
+			const templateItems = TEACHER_TEMPLATES.map(
+				(t) => `<a class="dropdown-item" href="#" data-insert-template="${t.id}">${safe(t.label)}</a>`
+			).join("");
+			const calloutItems = TEACHER_CALLOUTS.map(
+				(c) => `<a class="dropdown-item" href="#" data-insert-callout="${c.id}">${safe(c.label)}</a>`
+			).join("");
+
+			const toolbar = $(`
+				<div class="trivia-teacher-toolbar">
+					<div class="trivia-teacher-toolbar-left">
+						<span class="trivia-teacher-fullview-title">
+							<span class="trivia-teacher-emblem">${ICONS.teacherPen}</span>
+							<span>${__("Comentário do Professor")}</span>
+							<span class="text-muted small trivia-teacher-qcode" data-teacher-qcode></span>
+						</span>
+						<div class="btn-group">
+							<button type="button" class="btn btn-default btn-xs trivia-icon-btn" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+								${ICONS.plusSquare}<span>${__("Inserir bloco")}</span>${ICONS.chevronDown}
+							</button>
+							<div class="dropdown-menu">${templateItems}</div>
+						</div>
+						<div class="btn-group">
+							<button type="button" class="btn btn-default btn-xs trivia-icon-btn" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+								${ICONS.bookmark}<span>${__("Callout")}</span>${ICONS.chevronDown}
+							</button>
+							<div class="dropdown-menu">${calloutItems}</div>
+						</div>
+						<span class="trivia-teacher-wordcount text-muted small" data-teacher-wordcount></span>
+					</div>
+					<div class="trivia-teacher-toolbar-right">
+						<button type="button" class="btn btn-default btn-xs trivia-icon-btn trivia-only-fullview" data-action="toggle-side-pane" title="${__("Alternar painel de apoio")}">
+							${ICONS.panelRight}<span>${__("Painel")}</span>
+						</button>
+						<button type="button" class="btn btn-primary btn-xs trivia-icon-btn trivia-only-fullview" data-action="save-fullview" title="${__("Salvar (Ctrl+S)")}">
+							${ICONS.save}<span>${__("Salvar")}</span>
+						</button>
+						<button type="button" class="btn btn-default btn-xs trivia-icon-btn" data-action="toggle-fullview">
+							<span class="trivia-fullview-enter">${ICONS.maximize}</span>
+							<span class="trivia-fullview-exit">${ICONS.minimize}</span>
+							<span data-fullview-label>${__("Tela cheia")}</span>
+						</button>
+					</div>
+				</div>
+			`);
+			inputWrapper.prepend(toolbar);
+		}
+
+		const updateWordCount = () => {
+			const html = field.quill ? field.quill.root.innerHTML : frm.doc.trivia_general_explanation || "";
+			const { words, minutes } = countWordsAndReadTime(html);
+			const label = words
+				? `${words} ${words === 1 ? __("palavra") : __("palavras")} · ~${minutes} min`
+				: __("0 palavras");
+			teacherWrapper.find("[data-teacher-wordcount]").text(label);
+		};
+
+		const setFullView = (enabled) => {
+			const isOn = Boolean(enabled);
+			teacherWrapper.toggleClass("is-fullview", isOn);
+			$("body").toggleClass("trivia-teacher-fullview-open", isOn);
+			teacherWrapper.find("[data-fullview-label]").text(isOn ? __("Sair (Esc)") : __("Tela cheia"));
+			if (isOn) {
+				teacherWrapper.find("[data-teacher-qcode]").text(frm.doc.trivia_qcode || frm.doc.name || "");
+				renderTeacherSidePane(frm, teacherWrapper.find(".trivia-teacher-side-pane"));
+				if (field.quill) field.quill.focus();
+			}
+		};
+
+		teacherWrapper.find("[data-teacher-qcode]").text(frm.doc.trivia_qcode || frm.doc.name || "");
+		updateWordCount();
+		if (teacherWrapper.hasClass("is-fullview")) {
+			renderTeacherSidePane(frm, teacherWrapper.find(".trivia-teacher-side-pane"));
+		}
+
+		if (teacherWrapper.data("triviaTeacherBound")) return;
+		teacherWrapper.data("triviaTeacherBound", true);
+
+		let previewTimer = null;
+		const scheduleRefresh = () => {
+			updateWordCount();
+			if (!teacherWrapper.hasClass("is-fullview")) return;
+			const sidePane = teacherWrapper.find(".trivia-teacher-side-pane");
+			if (sidePane.attr("data-active-tab") !== "preview") return;
+			clearTimeout(previewTimer);
+			previewTimer = setTimeout(() => {
+				if (field.quill) {
+					frm.doc.trivia_general_explanation = field.quill.root.innerHTML;
+				}
+				renderTeacherSidePane(frm, sidePane);
+			}, 180);
+		};
+
+		teacherWrapper.on("input keyup", ".ql-editor", scheduleRefresh);
+
+		teacherWrapper.on("click", "[data-action='toggle-fullview']", (e) => {
+			e.preventDefault();
+			setFullView(!teacherWrapper.hasClass("is-fullview"));
+		});
+
+		teacherWrapper.on("click", "[data-action='toggle-side-pane']", (e) => {
+			e.preventDefault();
+			teacherWrapper.find(".trivia-teacher-workspace").toggleClass("is-side-hidden");
+		});
+
+		teacherWrapper.on("click", "[data-action='save-fullview']", (e) => {
+			e.preventDefault();
+			if (field.quill && typeof field.parse === "function") {
+				frm.set_value("trivia_general_explanation", field.quill.root.innerHTML);
+			}
+			frm.save();
+		});
+
+		teacherWrapper.on("click", "[data-side-tab]", (e) => {
+			e.preventDefault();
+			const tab = $(e.currentTarget).attr("data-side-tab");
+			const sidePane = teacherWrapper.find(".trivia-teacher-side-pane");
+			sidePane.attr("data-active-tab", tab);
+			if (field.quill && tab === "preview") {
+				frm.doc.trivia_general_explanation = field.quill.root.innerHTML;
+			}
+			renderTeacherSidePane(frm, sidePane);
+		});
+
+		teacherWrapper.on("click", "[data-insert-template]", (e) => {
+			e.preventDefault();
+			const id = $(e.currentTarget).attr("data-insert-template");
+			const item = TEACHER_TEMPLATES.find((t) => t.id === id);
+			if (item) {
+				insertTeacherSnippet(frm, item.html);
+				scheduleRefresh();
+			}
+		});
+
+		teacherWrapper.on("click", "[data-insert-callout]", (e) => {
+			e.preventDefault();
+			const id = $(e.currentTarget).attr("data-insert-callout");
+			const item = TEACHER_CALLOUTS.find((c) => c.id === id);
+			if (item) {
+				insertTeacherSnippet(frm, item.html);
+				scheduleRefresh();
+			}
+		});
+
+		const ns = `.triviaTeacher_${frm.doctype}_${frm.docname || "new"}`;
+		$(document).off(`keydown${ns}`).on(`keydown${ns}`, (e) => {
+			if (!teacherWrapper.hasClass("is-fullview") || !teacherWrapper.is(":visible")) return;
+			if (e.key === "Escape") {
+				if ($(".modal.show, .modal.in").length) return;
+				e.preventDefault();
+				setFullView(false);
+				return;
+			}
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+				e.preventDefault();
+				if (field.quill) {
+					frm.set_value("trivia_general_explanation", field.quill.root.innerHTML);
+				}
+				frm.save();
+			}
+		});
+	};
+
 	const styleCommentSections = (frm) => {
 		const teacherWrapper = frm.fields_dict.trivia_general_explanation?.$wrapper;
 		if (teacherWrapper) {
 			teacherWrapper.closest(".form-section").addClass("trivia-teacher-section-card");
+			setupTeacherCommentEditor(frm);
 		}
 		const aiWrapper = frm.fields_dict.trivia_ai_comment?.$wrapper;
 		if (aiWrapper) {
@@ -957,6 +1333,7 @@
 					container.html(`<span class="text-muted">${__("Linked supporting text not found")}: ${safe(d.trivia_texto_apoio)}</span>`);
 					return;
 				}
+				frm._trivia_supporting_text_cache = { name: d.trivia_texto_apoio, ...message };
 				container.html(`
 					<div class="trivia-supporting-text-title"><strong>${safe(message.titulo || message.name)}</strong></div>
 					<div class="trivia-rich-content">${rich(message.conteudo)}</div>
