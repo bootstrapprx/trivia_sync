@@ -238,7 +238,7 @@
 				const manualSources = manualSourceRows();
 				const supplyResearch = researchEnabled && Boolean(currentPlan?.research_run || values.jurisdiction !== "auto"
 					|| values.reference_date || values.comparison_date || manualSources.length);
-				frappe.call({
+				return Promise.resolve(frappe.call({
 					method: "trivia_sync.api.plan_athena_course",
 					freeze: true,
 					freeze_message: __("Athena está estruturando a ementa e buscando questões correlatas..."),
@@ -260,7 +260,7 @@
 								? JSON.stringify(currentPlan.blueprint) : null,
 						} : {}),
 					},
-				}).then(async ({ message }) => {
+				})).then(async ({ message }) => {
 					if (message?.run) {
 						const alert = renderPlanProgress(message.run);
 						message = await waitForCoursePlan(message.run, alert);
@@ -270,6 +270,8 @@
 					acceptedResearchControls = requestedResearchControls;
 					acceptedCourseControls = requestedCourseControls;
 					renderBlueprintEditor();
+				}).catch(() => {
+					frappe.show_alert({ message: __("A Athena não concluiu o planejamento da ementa."), indicator: "orange" });
 				}).finally(() => {
 					planning = false;
 				});
