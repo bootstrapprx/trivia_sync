@@ -921,6 +921,7 @@
 			</div>
 			<div class="mb-2"><strong>${__("Base de evidências")}:</strong> ${safe(message.evidence_summary || __("Não informada"))}</div>
 			<div class="mb-3"><strong>${__("Limitações / evidências faltantes")}:</strong> ${safe(message.evidence_limitations || __("Não informadas"))}</div>
+					${message.is_specific_only ? `<p><strong>${__("Questão específica de órgão ou cargo")}</strong> ${safe(message.specific_reason)}</p>` : ""}
 					${message.learning_objective ? `<p><strong>${__("Objetivo de aprendizagem")}:</strong> ${safe(message.learning_objective)}</p>` : ""}
 					${message.topics?.length ? `<p><strong>${__("Tópicos")}:</strong> ${safe(message.topics.join(", "))}</p>` : ""}
 					${concepts ? `<div class="mb-3"><strong>${__("Conceitos propostos")}</strong>${concepts}</div>` : ""}

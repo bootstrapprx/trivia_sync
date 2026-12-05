@@ -434,7 +434,14 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 				"5) Preserve a marcação histórica fornecida. Para propor nova depreciação ou dados novos sobre a mudança, informe em deprecation_evidence "
 				"um trecho literal do texto_apoio que documente a substituição e limite os campos à mudança descrita nele. "
 				"Se faltar esse trecho, deixe os campos novos vazios e não proponha depreciação; indique a necessidade de revisão se houver dúvida de vigência. "
-				"6) Em is_specific_only, avalie se a questão exige conhecimento exclusivo de um órgão/entidade (ex.: regimento interno, estatuto próprio, plano de cargos ou legislação local/interna de um órgão específico) que não deve entrar no roll geral de questões e aleatórias. Se já vier marcada como especifica=true, preserve-a. Só marque is_specific_only=true quando o enunciado ou texto_apoio comprovar essa especificidade, preenchendo specific_orgao e uma justificativa breve em specific_reason; caso contrário, mantenha is_specific_only=false e os dois campos vazios. "
+				"6) Preserve especifica=true. Para uma nova marcação, use is_specific_only=true quando a resposta depender "
+				"de uma regra local ou própria de uma instituição, como lei municipal, regimento, estatuto ou atribuições "
+				"definidas para um cargo naquele órgão. Exemplo: 'Segundo a Lei Municipal nº 870/90, qual é o prazo para posse?' "
+				"Órgão e cargo indicam a origem da prova e só ajudam a identificar o contexto quando o item já exige essa regra. "
+				"Português, Matemática, Constituição Federal e Contabilidade aplicável a outros concursos ficam no banco geral, "
+				"mesmo em prova municipal ou especializada. Uma citação incidental de norma local também fica no banco geral. "
+				"Para a nova marcação, indique em specific_reason o trecho do enunciado ou texto_apoio que demonstra a dependência "
+				"e preencha specific_orgao se puder identificar a entidade. Para questão geral, use false e deixe os dois campos vazios. "
 				"7) Em general_explanation, ensine a ideia central e deixe uma intervenção breve que valha lembrar: uma pista decisiva, distinção, "
 				"cuidado ou princípio transferível, conforme o caso. Com evidência insuficiente, ensine apenas o que for sustentado. "
 				"Responda exclusivamente no JSON Schema solicitado."
@@ -455,6 +462,7 @@ def _build_full_enrich_messages(question: dict[str, Any]) -> tuple[list[dict[str
 					"assunto": question.get("assunto"),
 					"banca": question.get("banca"),
 					"orgao": question.get("orgao") or "",
+					"cargo": question.get("cargo") or "",
 					"ano": question.get("ano"),
 					"depreciada": bool(question.get("deprecated")),
 					"especifica": bool(question.get("specific_only")),
@@ -722,7 +730,7 @@ class _BaseAIAdapter:
 			if claims_change:
 				limitation = "O material fornecido não confirma a mudança de vigência. A questão precisa de revisão da fonte."
 				result.update(evidence_status="insufficient", evidence_limitations=limitation, general_explanation=limitation)
-		result["is_specific_only"] = bool(question.get("specific_only")) or bool(result.get("is_specific_only"))
+		result["is_specific_only"] = bool(question.get("specific_only")) or result.get("is_specific_only") is True
 		result["specific_orgao"] = str(result.get("specific_orgao") or "").strip()[:140]
 		result["specific_reason"] = str(result.get("specific_reason") or "").strip()[:300]
 		result["option_explanations"] = _normalize_option_feedback(result, ordered_letters)
@@ -1516,6 +1524,7 @@ def _question_payload(doc, include_teacher_comment: bool = False, *, lock_suppor
 		"assunto": getattr(doc, "trivia_assunto", None) or getattr(doc, "assunto", None),
 		"banca": getattr(doc, "trivia_banca", None) or getattr(doc, "banca", None),
 		"orgao": getattr(doc, "trivia_orgao", None) or "",
+		"cargo": getattr(doc, "trivia_cargo", None) or "",
 		"ano": getattr(doc, "trivia_ano", None) or getattr(doc, "ano", None),
 		"deprecated": bool(int(getattr(doc, "trivia_deprecated", 0) or 0)),
 		"specific_only": bool(int(getattr(doc, "trivia_specific_only", 0) or 0)),
@@ -1709,6 +1718,8 @@ def _grounded_question_proposal(
 			enrichment = {**draft, "model": draft_model, "difficulty_label": DIFFICULTY_LABELS[stars]}
 			proposal["learning_objective"] = draft["learning_objective"]
 			proposal["topics"] = draft["topics"]
+			proposal["is_specific_only"] = draft["is_specific_only"]
+			proposal["specific_reason"] = draft["specific_reason"]
 			if include_knowledge:
 				knowledge_messages, knowledge_schema = _build_knowledge_concepts_messages({
 					**verified_payload, "learning_objective": draft["learning_objective"], "topics": draft["topics"],
@@ -1778,7 +1789,7 @@ def _apply_deprecation_fields(doc, data):
 
 
 def _apply_specific_fields(doc, data):
-	if not data.get("is_specific_only"):
+	if data.get("is_specific_only") is not True:
 		return
 	doc.trivia_specific_only = 1
 	if data.get("specific_orgao") and not getattr(doc, "trivia_orgao", None):
@@ -2453,6 +2464,7 @@ def apply_question_ai_review(
 	if stored and stored["enrichment"]:
 		data = stored["enrichment"]
 		_apply_difficulty_fields(doc, data)
+		_apply_specific_fields(doc, data)
 		doc.trivia_ai_comment = data["general_explanation"]
 		_safe_apply_ai_topics(
 			doc, topics=data["topics"],

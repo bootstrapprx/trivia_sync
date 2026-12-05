@@ -4,7 +4,7 @@ import sys
 import traceback
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class FakeSettings:
@@ -975,6 +975,87 @@ Linha 2",
 		)
 		self.assertEqual(doc_existing_org.trivia_specific_only, 1)
 		self.assertEqual(doc_existing_org.trivia_orgao, "TCU")
+
+	def test_grounded_review_applies_specific_scope_after_approval(self):
+		from trivia_sync.integrations import athena_research
+
+		frappe = self.module.frappe
+		settings = types.SimpleNamespace(ai_enabled=1, ai_legal_research_enabled=1)
+		snapshot = {"id": "snapshot", "digest": "digest", "status": "ready", "sources": []}
+		decision = {"correct_options": ["A"], "legal_claims": []}
+		for specific, question in (
+			(True, "Segundo a Lei Municipal nº 870/90, qual é o prazo para a posse?"),
+			(False, "Segundo o PCASP, como se classifica essa conta?"),
+		):
+			with self.subTest(specific=specific):
+				doc = types.SimpleNamespace(
+					name="Q-ESP",
+					question=question,
+					option_1="Opção A",
+					option_2="Opção B",
+					trivia_orgao="Prefeitura",
+					trivia_cargo="Contador",
+					trivia_specific_only=0,
+					save=Mock(),
+				)
+				doc.set = lambda field, value: setattr(doc, field, value)
+				draft = {
+					"difficulty_stars": 3,
+					"reason": "Justificativa da dificuldade.",
+					"learning_objective": "Aplicar a regra.",
+					"topics": [],
+					"general_explanation": "Explicação verificada.",
+					"option_explanations": {"A": "Correta.", "B": "Incorreta."},
+					"legal_claims": [],
+					"is_specific_only": specific,
+					"specific_orgao": "Prefeitura" if specific else "",
+					"specific_reason": "A resposta depende do prazo da Lei Municipal nº 870/90."
+					if specific
+					else "",
+				}
+				cache = Mock()
+				entries = {}
+				cache.set_value.side_effect = lambda key, value, **kwargs: entries.update({key: value})
+				cache.get_value.side_effect = entries.get
+				with (
+					patch.multiple(
+						frappe,
+						create=True,
+						get_single=Mock(return_value=settings),
+						get_doc=Mock(return_value=doc),
+						only_for=Mock(),
+						cache=lambda: cache,
+						session=types.SimpleNamespace(user="editor"),
+						utils=types.SimpleNamespace(now_datetime=lambda: "now"),
+					),
+					patch.object(
+						frappe.db,
+						"after_commit",
+						types.SimpleNamespace(add=lambda callback: callback()),
+						create=True,
+					),
+					patch.object(self.module, "_grounded_question_decision", return_value=decision),
+					patch.object(self.module, "_safe_apply_ai_topics"),
+					patch.object(athena_research, "research", return_value=snapshot),
+					patch.object(athena_research, "grounded_json", return_value=draft) as generate,
+					patch.object(athena_research, "load_snapshot", return_value=snapshot),
+					patch.object(athena_research, "record_review_evidence", return_value={"id": "evidence"}),
+				):
+					payload = self.module._question_payload(doc)
+					proposal = self.module._grounded_question_proposal(
+						doc,
+						settings,
+						types.SimpleNamespace(model="test-model"),
+						payload,
+						include_knowledge=False,
+					)
+					doc.save.assert_not_called()
+					self.module.apply_question_ai_review(doc.name, proposal_id=proposal["proposal_id"])
+				self.assertEqual(doc.trivia_specific_only, int(specific))
+				self.assertEqual(doc.trivia_orgao, "Prefeitura")
+				self.assertIs(proposal["is_specific_only"], specific)
+				self.assertEqual(proposal["specific_reason"], draft["specific_reason"])
+				self.assertEqual(json.loads(generate.call_args.args[1][1]["content"])["cargo"], "Contador")
 
 	def test_transient_503_detection_and_retry(self):
 		class ServiceUnavailableError(Exception):
