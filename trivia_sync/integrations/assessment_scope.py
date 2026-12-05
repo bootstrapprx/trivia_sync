@@ -246,6 +246,26 @@ def shared_question_query_condition(user=None, doctype=None):
 		return field.isnull() | (field == "")
 
 
+def scoped_question_has_permission(doc, ptype=None, user=None):
+	if not (quiz := doc.get(QUESTION_SCOPE)):
+		return True
+	if ptype in ("share", "export", "email"):
+		return False
+	course = frappe.db.get_value("LMS Quiz", quiz, QUIZ_SCOPE)
+	return bool(course and frappe.has_permission(
+		"LMS Course", ptype="write", doc=course, user=user or frappe.session.user,
+	))
+
+
+@getattr(frappe, "whitelist", lambda: lambda function: function)()
+def check_answer(quiz: str, question: str, question_type: str, answers: str):
+	from lms.lms.doctype.lms_quiz import lms_quiz as native
+
+	if frappe.get_meta("LMS Quiz").has_field(QUIZ_SCOPE) and frappe.db.get_value("LMS Quiz", quiz, QUIZ_SCOPE):
+		frappe.throw("A avaliação Athena recebe a resposta apenas na entrega.", frappe.PermissionError)
+	return native.check_answer(quiz, question, question_type, answers)
+
+
 @getattr(frappe, "whitelist", lambda: lambda function: function)()
 def get_question_bank(
 	quiz: str | None = None,

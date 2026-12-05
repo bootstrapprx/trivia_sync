@@ -5,6 +5,8 @@ import re
 
 from jsonschema import Draft202012Validator
 
+from trivia_sync.integrations.athena_research import is_legal
+
 PURPOSES = ("diagnostic", "practice", "retrieval", "summative", "simulation")
 MAX_ITEMS = 15
 CARDS = tuple(str(index) for index in range(1, 12) if index not in (9, 11))
@@ -111,6 +113,20 @@ def item_issue(item):
 
 def normalize(value):
 	return " ".join(value.casefold().split())
+
+
+def needs_legal_research(data, objective, lesson, feedback=()):
+	return data["legal"] or "6" in objective["cards"] or is_legal(
+		lesson["title"], lesson["text"], objective["objective"], objective["evidence"], objective["criterion"],
+		data["source"]["instructions"], *feedback,
+	)
+
+
+def has_legal_content(item):
+	return is_legal(
+		item["stem"], item["solution"], item.get("rubric"),
+		*item.get("options", []), *item.get("explanations", []),
+	)
 
 
 def verify_item(adapter, item, objective, context):

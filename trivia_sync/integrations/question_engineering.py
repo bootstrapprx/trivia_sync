@@ -69,14 +69,15 @@ def _plain(value):
 	return " ".join(document.get_text(" ", strip=True).split())
 
 
-def _content_lesson_names(course):
+def _content_lesson_names(course, *, lock=False):
 	chapters = [row.chapter for row in course.chapters if row.chapter]
 	if not chapters:
 		return set()
-	names = frappe.get_all("Lesson Reference", filters={
+	names = frappe.db.get_values("Lesson Reference", {
 		"parenttype": "Course Chapter", "parent": ["in", chapters],
-	}, pluck="lesson")
-	assessments = frappe.get_all(DOCTYPE, filters={"course": course.name, "lesson": ["is", "set"]}, pluck="lesson")
+	}, "lesson", pluck=True, for_update=lock)
+	assessments = frappe.db.get_values(DOCTYPE, {"course": course.name, "lesson": ["is", "set"]},
+		"lesson", pluck=True, for_update=lock)
 	return set(names) - set(assessments)
 
 
@@ -85,7 +86,7 @@ def _capture_source(course, names, *, lock=False, check_access=False):
 	if level not in ("mais", "180", "360"):
 		frappe.throw("Defina a profundidade Dioscuri no curso antes de gerar a avaliação.")
 	method = course.get("trivia_course_methodology")
-	if not set(names) <= _content_lesson_names(course):
+	if not set(names) <= _content_lesson_names(course, lock=lock):
 		frappe.throw("Selecione aulas de conteúdo que façam parte da ementa do curso de origem.")
 	sources = []
 	for name in names:
@@ -321,8 +322,9 @@ def _generate(settings, adapter, data, draft_name):
 			{"context": context, "objective": objective, "methodology": source["instructions"], "review_feedback": feedback},
 		)
 		record = {"objective_id": objective["id"], "sources": [], "gaps": []}
+		legal = authoring.needs_legal_research(data, objective, lesson, feedback)
 		try:
-			if data["legal"] or athena_research.is_legal(lesson["title"], lesson["text"], objective["objective"]):
+			if legal:
 				snapshot = _research(settings, adapter, data, draft_name, objective, lesson)
 				record.update(
 					id=snapshot["id"], digest=snapshot["digest"],
@@ -359,6 +361,8 @@ def _generate(settings, adapter, data, draft_name):
 		for candidate in result["items"]:
 			key = authoring.normalize(candidate["stem"])
 			issue = authoring.item_issue(candidate)
+			if not legal and authoring.has_legal_content(candidate):
+				issue = "O item introduz conteúdo jurídico. Gere uma avaliação com pesquisa oficial e recorte explícito."
 			if key in seen:
 				issue = "O enunciado repete um item deste lote."
 			seen.add(key)
@@ -456,7 +460,7 @@ def _as_paragraph(value):
 	return "<p>" + escape(value).replace("\n", "<br>") + "</p>"
 
 
-def _create_quiz(course):
+def _create_quiz(course, assessment_name):
 	quiz = frappe.new_doc("LMS Quiz")
 	quiz.title = f"Avaliação Athena · {course.title}"[:135]
 	quiz.course = course.name
@@ -465,7 +469,7 @@ def _create_quiz(course):
 	quiz.max_attempts = 1
 	quiz.passing_percentage = 70
 	quiz.flags.trivia_create_assessment_scope = True
-	quiz.insert(ignore_permissions=True)
+	quiz.insert(ignore_permissions=True, set_name=f"athena-{assessment_name}")
 	return quiz
 
 
@@ -510,6 +514,8 @@ def _attach_lesson(course, chapter_name, kit, quiz):
 	chapter.reload()
 	if not any(row.lesson == practice.name for row in chapter.lessons):
 		chapter.append("lessons", {"lesson": practice.name})
+		# The locked outline can be newer than Frappe's link-validation snapshot.
+		chapter.flags.ignore_links = True
 		chapter.save(ignore_permissions=True)
 	return practice
 
@@ -542,23 +548,42 @@ def _approved_evidence(draft, data, items):
 	return confirmed
 
 
+def _check_legal_approval(data, items, approvals):
+	objectives = {row["id"]: row for row in data["matrix"]}
+	lessons = {lesson["name"]: lesson for lesson in data["source"]["lessons"]}
+	for item in items:
+		objective = objectives[item["objective_id"]]
+		if authoring.needs_legal_research(data, objective, lessons[objective["lesson"]]) or authoring.has_legal_content(item):
+			evidence_id = approvals.get(item["id"])
+			if not evidence_id or not frappe.db.exists("Trivia Athena Evidence", evidence_id):
+				frappe.throw(f"O item {item['id']} precisa de evidência jurídica aprovada. Gere uma nova avaliação com pesquisa oficial.")
+
+
 def _supersede_previous(draft, data):
 	lesson_names = {lesson["name"] for lesson in data["source"]["lessons"]}
-	for name in frappe.get_all(DOCTYPE, filters={"course": draft.course, "status": "Materialized"}, pluck="name"):
+	for name in _materialized_names(draft.course):
 		previous = _open_draft(name, lock=True)
 		history = _load(previous)
 		if history["purpose"] != data["purpose"] or {lesson["name"] for lesson in history["source"]["lessons"]} != lesson_names:
 			continue
-		practice = frappe.get_doc("Course Lesson", previous.lesson)
+		practice = frappe.get_doc("Course Lesson", previous.lesson, for_update=True)
 		chapter = frappe.get_doc("Course Chapter", practice.chapter, for_update=True)
 		for row in chapter.lessons[:]:
 			if row.lesson == practice.name:
 				chapter.remove(row)
+				chapter.flags.ignore_links = True
 				chapter.save(ignore_permissions=True)
 				break
 		previous.status = "Superseded"
 		history["superseded_by"] = draft.name
+		previous.flags.ignore_links = True
 		_save(previous, history)
+
+
+def _materialized_names(course):
+	# Read the current rows after acquiring the course lock, even if the transaction already has a snapshot.
+	return frappe.db.get_values(DOCTYPE, {"course": course, "status": "Materialized"},
+		"name", pluck=True, for_update=True)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -580,11 +605,12 @@ def materialize_assessment(name, revision):
 	if not items or any(item["verification"] != "passed" for item in items):
 		frappe.throw("Selecione itens aprovados e verificados.")
 	approvals = _approved_evidence(draft, data, items)
+	_check_legal_approval(data, items, approvals)
 	_supersede_previous(draft, data)
 	objectives = {row["id"]: row for row in data["matrix"]}
 	choices = [item for item in items if item["format"] == "choice"]
 	production = [item for item in items if item["format"] == "production"]
-	quiz = _create_quiz(course) if choices else None
+	quiz = _create_quiz(course, draft.name) if choices else None
 	questions = [
 		_create_question(quiz, item, objectives[item["objective_id"]], approvals.get(item["id"]))
 		for item in choices
@@ -622,12 +648,14 @@ def validate_assessment_publication(course, method=None):
 		or not frappe.db.exists("DocType", DOCTYPE)
 	):
 		return
-	for name in frappe.get_all(DOCTYPE, filters={"course": course.name, "status": "Materialized"}, pluck="name"):
-		draft = _open_draft(name)
+	for name in _materialized_names(course.name):
+		draft = _open_draft(name, lock=True)
 		data = _load(draft)
-		_ensure_source(course, data)
-		practice = frappe.get_doc("Course Lesson", draft.lesson)
-		chapter = frappe.get_doc("Course Chapter", practice.chapter)
+		_ensure_source(course, data, lock=True)
+		_check_legal_approval(data, [item for item in data["items"] if item.get("decision") == "Approved"],
+			data.get("approved_evidence", {}))
+		practice = frappe.get_doc("Course Lesson", draft.lesson, for_update=True)
+		chapter = frappe.get_doc("Course Chapter", practice.chapter, for_update=True)
 		if (
 			practice.course != course.name or chapter.course != course.name
 			or practice.chapter not in {row.chapter for row in course.chapters}
@@ -647,7 +675,12 @@ def validate_assessment_lesson(lesson, method=None):
 
 
 def validate_assessment_submission(submission, method=None):
-	if submission.is_new() and frappe.db.exists("DocType", DOCTYPE) and frappe.db.exists(
-		DOCTYPE, {"quiz": submission.quiz, "status": "Superseded"},
+	if not submission.is_new() or not submission.quiz or not frappe.db.exists("DocType", DOCTYPE):
+		return
+	if not frappe.get_meta("LMS Quiz").has_field("trivia_assessment_course") or not frappe.get_cached_value(
+		"LMS Quiz", submission.quiz, "trivia_assessment_course",
 	):
+		return
+	status = frappe.db.get_value(DOCTYPE, {"quiz": submission.quiz}, "status", for_update=True)
+	if status == "Superseded":
 		frappe.throw("Esta versão da avaliação foi substituída. As tentativas anteriores continuam disponíveis.")

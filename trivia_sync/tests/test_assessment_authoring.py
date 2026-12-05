@@ -47,3 +47,13 @@ class TestAssessmentAuthoring(unittest.TestCase):
 		self.assertIn("cada data", authoring.grounded_item_issue(result, snapshot))
 		result["items"][0]["claim_refs"].append(1)
 		self.assertIsNone(authoring.grounded_item_issue(result, snapshot))
+
+	def test_legal_content_in_criterion_options_and_feedback_requires_research(self):
+		data = {"legal": False, "source": {"instructions": ""}}
+		lesson = {"title": "Taxas", "text": "Combine fatores percentuais."}
+		self.assertFalse(authoring.needs_legal_research(data, row(), lesson))
+		self.assertTrue(authoring.needs_legal_research(data, row(criterion="Aplicar a lei ao caso"), lesson))
+		self.assertTrue(authoring.needs_legal_research(data, row(cards=["6"]), lesson))
+		self.assertTrue(authoring.needs_legal_research(data, row(), lesson, ("Conferir o artigo 5",)))
+		item = {"stem": "Quais regras se aplicam?", "solution": "Depende do contexto.", "options": ["A lei aplicável", "A e B"]}
+		self.assertTrue(authoring.has_legal_content(item))

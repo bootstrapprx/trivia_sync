@@ -122,11 +122,16 @@ after_request = ["trivia_sync.whitelabel.after_request"]
 override_whitelisted_methods = {
 	"frappe.apps.get_apps": "trivia_sync.whitelabel.get_apps",
 	"lms.lms.api.get_branding": "trivia_sync.whitelabel.get_branding",
+	"lms.lms.doctype.lms_quiz.lms_quiz.check_answer": "trivia_sync.integrations.assessment_scope.check_answer",
 	"lms.lms.doctype.lms_quiz.lms_quiz.get_question_bank": "trivia_sync.integrations.assessment_scope.get_question_bank",
 }
 
 permission_query_conditions = {
 	"LMS Question": "trivia_sync.integrations.assessment_scope.shared_question_query_condition",
+}
+
+has_permission = {
+	"LMS Question": "trivia_sync.integrations.assessment_scope.scoped_question_has_permission",
 }
 
 scheduler_events = {

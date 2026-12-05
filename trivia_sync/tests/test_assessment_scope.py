@@ -4,7 +4,7 @@ import sys
 import unittest
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class Document(dict):
@@ -15,6 +15,20 @@ class Document(dict):
 
 
 class TestAssessmentScope(unittest.TestCase):
+	def test_direct_read_of_scoped_question_requires_origin_course_write_access(self):
+		db = SimpleNamespace(get_value=Mock(return_value="ORIGIN"))
+		permission = Mock(side_effect=lambda dt, ptype, doc, user: user == "author@example.com")
+		frappe = SimpleNamespace(db=db, has_permission=permission, session=SimpleNamespace(user="other@example.com"))
+		with patch.object(self.scope, "frappe", frappe):
+			self.assertTrue(self.scope.scoped_question_has_permission({}))
+			item = {"trivia_assessment_quiz": "QZ1"}
+			self.assertFalse(self.scope.scoped_question_has_permission(item))
+			self.assertTrue(self.scope.scoped_question_has_permission(item, user="author@example.com"))
+			permission.assert_called_with("LMS Course", ptype="write", doc="ORIGIN", user="author@example.com")
+			self.assertFalse(self.scope.scoped_question_has_permission(item, ptype="share", user="author@example.com"))
+			db.get_value.return_value = None
+			self.assertFalse(self.scope.scoped_question_has_permission(item, user="author@example.com"))
+
 	def setUp(self):
 		self.scope_values = {
 			"LMS Question": {"private": "owner-quiz"},
@@ -165,6 +179,15 @@ class TestAssessmentScope(unittest.TestCase):
 		self.assertEqual(kwargs["limit_page_length"], 100)
 		self.assertEqual(kwargs["or_filters"]["name"], ["like", "%prompt%"])
 		self.assertEqual([(row.default_marks, row.already_in_quiz) for row in rows], [(0, True), (1, False)])
+
+	def test_live_answer_check_is_disabled_only_for_scoped_quizzes(self):
+		native = SimpleNamespace(check_answer=Mock(return_value=[1]))
+		with patch.dict(sys.modules, {"lms.lms.doctype.lms_quiz": SimpleNamespace(lms_quiz=native)}):
+			with self.assertRaises(PermissionError):
+				self.scope.check_answer("owner-quiz", "private", "Choices", "[]")
+			native.check_answer.assert_not_called()
+			self.assertEqual(self.scope.check_answer("shared", "item", "Choices", "[]"), [1])
+			native.check_answer.assert_called_once_with("shared", "item", "Choices", "[]")
 
 	def test_generic_question_lists_keep_null_and_empty_legacy_scopes(self):
 		from pypika import Table
