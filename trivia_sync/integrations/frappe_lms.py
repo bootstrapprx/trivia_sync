@@ -122,6 +122,7 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		"trivia_ai_difficulty_stars",
 		"trivia_general_explanation",
 		"trivia_source_license",
+		"trivia_source_type",
 		"trivia_status",
 		"trivia_deprecated",
 		"trivia_answer_key_pending",
@@ -158,6 +159,7 @@ def _export_ready_questions(subjects: dict[str, dict[str, str]], max_questions: 
 		# may not apply all filters consistently. Rights metadata is mandatory.
 		if (
 			row.get("trivia_status") != "Ready"
+			or row.get("trivia_source_type") in ("Athena", "Athena Contest")
 			or int(row.get("trivia_deprecated") or 0) != 0
 			or int(row.get("trivia_answer_key_pending") or 0) != 0
 			or not str(row.get("trivia_source_license") or "").strip()

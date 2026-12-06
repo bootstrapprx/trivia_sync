@@ -961,3 +961,170 @@ def suggest_legacy_course_identity(course_name):
 	from trivia_sync.integrations.course_identity import suggest_legacy_identity
 
 	return suggest_legacy_identity(course_name)
+
+
+@frappe.whitelist()
+def get_athena_contest_cockpit(concurso_cargo):
+	from trivia_sync.integrations.contest_factory import get_contest_position_cockpit
+
+	return get_contest_position_cockpit(concurso_cargo)
+
+
+@frappe.whitelist()
+def get_athena_contest_draft(draft_name):
+	from trivia_sync.integrations.contest_intelligence import open_contest_draft, serialize_draft
+
+	draft, _, data = open_contest_draft(draft_name)
+	return serialize_draft(draft, data)
+
+
+@frappe.whitelist(methods=["POST"])
+def plan_athena_contest_matrix(
+	concurso_cargo,
+	planning_mode="Published Notice",
+	notice_text="",
+	notice_pdf_file=None,
+	total_questions=None,
+	include_ai=1,
+):
+	from trivia_sync.integrations.contest_intelligence import (
+		extrapolate_contest_history,
+		plan_hybrid_matrix,
+		plan_published_notice,
+	)
+
+	use_ai = bool(cint(include_ai))
+	if planning_mode == "Historical Extrapolation":
+		parsed_total = cint(total_questions) if total_questions not in (None, "", 0) else None
+		return extrapolate_contest_history(
+			concurso_cargo,
+			total_questions=parsed_total,
+			include_ai_hypotheses=use_ai,
+		)
+	if planning_mode == "Hybrid":
+		return plan_hybrid_matrix(
+			concurso_cargo,
+			notice_text=notice_text or "",
+			notice_pdf_file=notice_pdf_file or None,
+			use_ai=use_ai,
+		)
+	return plan_published_notice(
+		concurso_cargo,
+		notice_text=notice_text or "",
+		notice_pdf_file=notice_pdf_file or None,
+		use_ai=use_ai,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_athena_contest_matrix_draft(draft_name, revision, exam_profile=None, blocks=None):
+	from trivia_sync.integrations.contest_intelligence import update_matrix_draft
+
+	return update_matrix_draft(draft_name, revision, exam_profile=exam_profile, blocks=blocks)
+
+
+@frappe.whitelist(methods=["POST"])
+def apply_athena_contest_matrix(draft_name, revision):
+	from trivia_sync.integrations.contest_intelligence import apply_contest_matrix
+
+	return apply_contest_matrix(draft_name, revision)
+
+
+@frappe.whitelist(methods=["POST"])
+def plan_athena_contest_course_tracks(concurso_cargo, default_level="180"):
+	from trivia_sync.integrations.contest_factory import plan_contest_course_tracks
+
+	return plan_contest_course_tracks(concurso_cargo, default_level=default_level or "180")
+
+
+@frappe.whitelist(methods=["POST"])
+def launch_athena_contest_course_module(
+	concurso_cargo,
+	track_id,
+	level=None,
+	methodology=None,
+	include_quiz=1,
+	synchronous=0,
+):
+	from trivia_sync.integrations.contest_factory import launch_contest_course_module
+
+	return launch_contest_course_module(
+		concurso_cargo,
+		track_id,
+		level=level or None,
+		methodology=methodology or None,
+		include_quiz=bool(cint(include_quiz)),
+		synchronous=bool(cint(synchronous)),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def generate_athena_contest_questions(
+	concurso_cargo,
+	topic_requests=None,
+	depth="180",
+	exam_format=None,
+	purpose="simulation",
+):
+	from trivia_sync.integrations.contest_factory import generate_contest_question_batch
+
+	return generate_contest_question_batch(
+		concurso_cargo,
+		topic_requests=topic_requests,
+		depth=depth or "180",
+		exam_format=exam_format or None,
+		purpose=purpose or "simulation",
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def review_athena_contest_questions(draft_name, revision, decisions, source_reviewed=0):
+	from trivia_sync.integrations.contest_factory import review_contest_question_batch
+
+	return review_contest_question_batch(
+		draft_name,
+		revision,
+		decisions=decisions,
+		source_reviewed=bool(cint(source_reviewed)),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def materialize_athena_contest_questions(draft_name, revision):
+	from trivia_sync.integrations.contest_factory import materialize_contest_question_batch
+
+	return materialize_contest_question_batch(draft_name, revision)
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_athena_contest_simulado(
+	concurso_cargo,
+	title="",
+	mode="hybrid",
+	strict_format=1,
+	scale_total=None,
+):
+	from trivia_sync.integrations.contest_factory import preview_contest_simulado
+
+	parsed_scale = cint(scale_total) if scale_total not in (None, "", 0) else None
+	return preview_contest_simulado(
+		concurso_cargo,
+		title=title or "",
+		mode=mode or "hybrid",
+		strict_format=bool(cint(strict_format)),
+		scale_total=parsed_scale,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_athena_simulado_gap_batch(simulado_draft_name, depth="180"):
+	from trivia_sync.integrations.contest_factory import create_gap_batch_for_simulado
+
+	return create_gap_batch_for_simulado(simulado_draft_name, depth=depth or "180")
+
+
+@frappe.whitelist(methods=["POST"])
+def build_athena_contest_simulado(simulado_draft_name, revision):
+	from trivia_sync.integrations.contest_factory import build_contest_simulado
+
+	return build_contest_simulado(simulado_draft_name, revision)

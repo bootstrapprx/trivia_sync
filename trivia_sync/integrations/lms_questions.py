@@ -8,7 +8,12 @@ import frappe
 
 from trivia_sync.integrations.reconciliation import reconcile_question_classification
 
+CONTEST_AUTHORIAL_SOURCE = "Athena Contest"
 SHARED_QUESTION_FILTER = {"trivia_assessment_quiz": ["is", "not set"]}
+OFFICIAL_QUESTION_FILTER = {
+	**SHARED_QUESTION_FILTER,
+	"trivia_source_type": ["not in", ["Athena", CONTEST_AUTHORIAL_SOURCE]],
+}
 
 OPTION_LETTERS = "ABCDEFGHIJ"
 

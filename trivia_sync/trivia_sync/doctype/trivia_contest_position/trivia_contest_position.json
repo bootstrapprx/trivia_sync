@@ -14,10 +14,18 @@
     "requisitos",
     "vagas",
     "syllabus_version",
+    "planning_mode",
+    "exam_format",
+    "exam_duration_minutes",
+    "passing_percentage",
+    "enable_negative_marking",
+    "marks_to_cut",
     "is_active",
     "source_type",
     "source_id",
-    "source_key"
+    "source_key",
+    "matrix_json",
+    "course_tracks_json"
   ],
   "fields": [
     {
@@ -90,6 +98,61 @@
       "fieldtype": "Data",
       "label": "Stable source key",
       "unique": 1
+    },
+    {
+      "default": "Published Notice",
+      "fieldname": "planning_mode",
+      "fieldtype": "Select",
+      "label": "Modo de planejamento",
+      "options": "Published Notice\nHistorical Extrapolation\nHybrid"
+    },
+    {
+      "default": "Multiple Choice 5 (A-E)",
+      "fieldname": "exam_format",
+      "fieldtype": "Select",
+      "label": "Formato formal da prova",
+      "options": "Multiple Choice 5 (A-E)\nMultiple Choice 4 (A-D)\nTrue/False (Certo/Errado)"
+    },
+    {
+      "fieldname": "exam_duration_minutes",
+      "fieldtype": "Int",
+      "label": "Duração da prova (min)"
+    },
+    {
+      "default": "60",
+      "fieldname": "passing_percentage",
+      "fieldtype": "Int",
+      "label": "Nota mínima (%)"
+    },
+    {
+      "default": "0",
+      "fieldname": "enable_negative_marking",
+      "fieldtype": "Check",
+      "label": "Penalidade por erro"
+    },
+    {
+      "default": "0",
+      "fieldname": "marks_to_cut",
+      "fieldtype": "Float",
+      "label": "Desconto por erro"
+    },
+    {
+      "fieldname": "matrix_json",
+      "fieldtype": "Code",
+      "hidden": 1,
+      "label": "Matriz editorial do certame",
+      "no_copy": 1,
+      "options": "JSON",
+      "read_only": 1
+    },
+    {
+      "fieldname": "course_tracks_json",
+      "fieldtype": "Code",
+      "hidden": 1,
+      "label": "Trilha modular de cursos",
+      "no_copy": 1,
+      "options": "JSON",
+      "read_only": 1
     }
   ],
   "permissions": [

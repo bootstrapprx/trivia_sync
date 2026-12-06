@@ -129,7 +129,7 @@
       "fieldtype": "Select",
       "label": "Source type",
       "default": "Manual",
-      "options": "Manual\nQAPI\nExternal"
+      "options": "Manual\nQAPI\nExternal\nNotice\nExtrapolated"
     },
     {
       "fieldname": "source_id",

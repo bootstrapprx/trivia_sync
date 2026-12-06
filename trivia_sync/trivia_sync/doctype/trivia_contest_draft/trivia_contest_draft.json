@@ -1,0 +1,75 @@
+{
+  "autoname": "hash",
+  "doctype": "DocType",
+  "field_order": [
+    "concurso_cargo",
+    "kind",
+    "status",
+    "revision",
+    "quiz",
+    "data_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "concurso_cargo",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Cargo do certame",
+      "options": "Trivia Contest Position",
+      "read_only": 1,
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "kind",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "label": "Tipo",
+      "options": "Matrix\nQuestions\nSimulado",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "label": "Estado",
+      "options": "Planning\nReview\nGenerating\nBlocked\nFailed\nMaterialized\nSuperseded",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "revision",
+      "fieldtype": "Int",
+      "label": "Revisão",
+      "read_only": 1
+    },
+    {
+      "fieldname": "quiz",
+      "fieldtype": "Link",
+      "label": "Simulado (LMS Quiz)",
+      "no_copy": 1,
+      "options": "LMS Quiz",
+      "read_only": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "data_json",
+      "fieldtype": "Long Text",
+      "hidden": 1,
+      "label": "Registro editorial privado",
+      "no_copy": 1,
+      "read_only": 1
+    }
+  ],
+  "module": "Trivia Sync",
+  "name": "Trivia Contest Draft",
+  "permissions": [
+    {
+      "read": 1,
+      "role": "System Manager"
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

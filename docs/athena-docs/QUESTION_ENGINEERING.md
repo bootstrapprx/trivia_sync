@@ -256,7 +256,8 @@ A última tarefa exige uma capacidade de derivação adicional: compartilha fam�
 | `question_engineering.py` e `assessment_authoring.py` | Planejar a partir de aulas de conteúdo salvas de um curso em rascunho, da finalidade, da profundidade Dioscuri e da metodologia vinculada. Gerar e verificar o lote com base na matriz confirmada. |
 | `Trivia Assessment Draft` | Manter recorte, revisão, evidências, gabarito, solução, rubrica docente e decisões editoriais em registro privado. Controlar a retomada por revisão do rascunho e verificar o material de origem antes de avançar. |
 | `athena_research.py` | Usar os mecanismos de pesquisa e proveniência existentes para trabalhar com jurisdição, data de referência e, quando indicada, outra data de comparação. Documentar os trechos oficiais e as lacunas. |
-| `assessment_scope.py`, `course_identity.py` e Frappe LMS | Restringir questões objetivas ao quiz da oferta de origem e conferir elegibilidade no vínculo e na publicação. Preservar a exclusão do banco compartilhado e das exportações para o catálogo. |
+| `assessment_scope.py`, `course_identity.py` e Frappe LMS | Restringir questões objetivas de curso ao quiz da oferta de origem e separar o escopo `Athena Contest` (acervo autoral de certame, imutável e sem banca/ano oficiais) do banco compartilhado oficial e das exportações públicas. |
+| `contest_intelligence.py`, `contest_factory.py` e `Trivia Contest Draft` | Ingerir edital publicado (texto, PDF privado ou árvore QAPI), extrapolar certames pelo histórico em coortes auditáveis (`A`–`C`) com substituição normativa e hipóteses IA rotuladas (`E0`), planejar trilha modular de cursos (`≤12` aulas/curso), gerar questões autorais de certame (`Athena Contest`) e montar simulados (`LMS Quiz`) nos modos `bank`, `authorial` e `hybrid` sem gravar quiz parcial. |
 
 ### 12.1 Operação editorial
 

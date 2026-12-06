@@ -190,6 +190,7 @@ doctype_js = {
 	"Course Lesson": "public/js/course_lesson.js",
 	"Trivia Study Guide Recipe": "public/js/trivia_study_guide_recipe.js",
 	"Trivia Contest": "public/js/trivia_contest.js",
+	"Trivia Contest Position": "public/js/trivia_contest_position.js",
 	"Trivia Knowledge Page": "public/js/trivia_knowledge_page.js",
 	"Trivia Sync Run": "public/js/trivia_sync_run.js",
 }

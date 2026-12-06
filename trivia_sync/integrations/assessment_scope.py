@@ -1,9 +1,20 @@
 import frappe
 
-from trivia_sync.integrations.lms_questions import SHARED_QUESTION_FILTER
+from trivia_sync.integrations.lms_questions import CONTEST_AUTHORIAL_SOURCE, SHARED_QUESTION_FILTER
 
 QUESTION_SCOPE = "trivia_assessment_quiz"
 QUIZ_SCOPE = "trivia_assessment_course"
+CONTEST_QUESTION_IMMUTABLE_FIELDS = (
+	"question",
+	"type",
+	"multiple",
+	"trivia_source_type",
+	"trivia_concurso_cargo",
+	"trivia_banca",
+	"trivia_ano",
+	*(f"option_{idx}" for idx in range(1, 11)),
+	*(f"is_correct_{idx}" for idx in range(1, 11)),
+)
 QUIZ_SCORING_FIELDS = (
 	"passing_percentage",
 	"show_answers",
@@ -22,9 +33,29 @@ QUIZ_QUESTION_FIELDS = ("name", "question", "marks", "type", "question_detail", 
 def validate_question_scope(doc, method=None):
 	previous = doc.get_doc_before_save()
 	quiz = doc.get(QUESTION_SCOPE)
-	athena = doc.get("trivia_source_type") == "Athena"
+	source_type = doc.get("trivia_source_type")
+	athena = source_type == "Athena"
+	contest_authorial = source_type == CONTEST_AUTHORIAL_SOURCE
 	if previous and previous.get(QUESTION_SCOPE):
 		frappe.throw("Uma questão autoral aprovada é imutável.", frappe.PermissionError)
+	if previous and previous.get("trivia_source_type") == CONTEST_AUTHORIAL_SOURCE:
+		if any(doc.get(field) != previous.get(field) for field in CONTEST_QUESTION_IMMUTABLE_FIELDS):
+			frappe.throw("Uma questão autoral de certame aprovada é imutável.", frappe.PermissionError)
+		return
+	if contest_authorial:
+		if previous or not doc.flags.get("trivia_create_contest_question"):
+			frappe.throw(
+				"Somente a engenharia de certames da Athena pode criar uma questão autoral de certame.",
+				frappe.PermissionError,
+			)
+		if quiz:
+			frappe.throw("Questões autorais de certame não usam o bloqueio exclusivo de aula/curso.")
+		cargo = doc.get("trivia_concurso_cargo")
+		if not cargo or not frappe.db.exists("Trivia Contest Position", cargo):
+			frappe.throw("A questão autoral de certame deve estar vinculada a um Cargo válido.")
+		if str(doc.get("trivia_banca") or "").strip() or int(doc.get("trivia_ano") or 0):
+			frappe.throw("Questões autorais não podem receber banca ou ano de prova oficial.")
+		return
 	if not quiz and not athena:
 		return
 	if previous or not doc.flags.get("trivia_create_assessment_scope"):
@@ -130,6 +161,11 @@ def validate_scope_merge(doc, method, old, new, merge=False):
 			{"name": ["in", [old, new]], QUESTION_SCOPE: ["is", "set"]},
 		):
 			frappe.throw("Uma questão autoral aprovada não pode ser mesclada.", frappe.PermissionError)
+		if frappe.get_meta("LMS Question").has_field("trivia_source_type") and frappe.db.exists(
+			"LMS Question",
+			{"name": ["in", [old, new]], "trivia_source_type": CONTEST_AUTHORIAL_SOURCE},
+		):
+			frappe.throw("Uma questão autoral de certame não pode ser mesclada.", frappe.PermissionError)
 	elif frappe.get_meta("LMS Quiz").has_field(QUIZ_SCOPE) and frappe.db.exists(
 		"LMS Quiz",
 		{QUIZ_SCOPE: ["in", [old, new]]},

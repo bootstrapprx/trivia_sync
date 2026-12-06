@@ -107,7 +107,7 @@
     "fieldname": "trivia_source_type",
     "label": "Source",
     "fieldtype": "Select",
-    "options": "Manual\nQAPI\nExternal\nAthena",
+    "options": "Manual\nQAPI\nExternal\nAthena\nAthena Contest",
     "default": "Manual",
     "in_standard_filter": 1,
     "insert_after": "trivia_deprecation_note",
