@@ -5,6 +5,7 @@
   "module": "Trivia Sync",
   "editable_grid": 1,
   "field_order": [
+    "sync_tab",
     "qapi_section",
     "qapi_base_url",
     "qapi_api_key",
@@ -41,6 +42,7 @@
     "qapi_timeout",
     "mcp_enabled",
     "mcp_base_url",
+    "athena_tab",
     "ai_section",
     "ai_enabled",
     "ai_backend",
@@ -50,17 +52,25 @@
     "ai_omniroute_base_url",
     "ai_omniroute_api_key",
     "ai_omniroute_model",
-    "ai_legal_research_enabled",
-    "ai_legal_brave_api_key",
     "ai_base_url",
     "ai_api_key",
     "ai_model",
+    "ai_research_section",
+    "ai_legal_research_enabled",
+    "ai_legal_brave_api_key",
+    "ai_execution_section",
     "ai_timeout",
     "ai_batch_size",
+    "whitelabel_tab",
     "whitelabel_section",
     "whitelabel_enabled"
   ],
   "fields": [
+    {
+      "fieldname": "sync_tab",
+      "fieldtype": "Tab Break",
+      "label": "Sincronização"
+    },
     {
       "fieldname": "qapi_section",
       "fieldtype": "Section Break",
@@ -274,9 +284,14 @@
       "default": "https://qapi.otunac.com/mcp"
     },
     {
+      "fieldname": "athena_tab",
+      "fieldtype": "Tab Break",
+      "label": "Athena"
+    },
+    {
       "fieldname": "ai_section",
       "fieldtype": "Section Break",
-      "label": "Athena · enriquecimento de questões"
+      "label": "Ativação e provedor"
     },
     {
       "fieldname": "ai_enabled",
@@ -338,6 +353,11 @@
       "description": "Selecione ou informe um modelo exposto em /v1/models do OmniRoute."
     },
     {
+      "fieldname": "ai_research_section",
+      "fieldtype": "Section Break",
+      "label": "Pesquisa jurídica"
+    },
+    {
       "fieldname": "ai_legal_research_enabled",
       "fieldtype": "Check",
       "label": "Pesquisa jurídica da Athena (piloto)",
@@ -373,6 +393,11 @@
       "depends_on": "eval:doc.ai_backend=='Custom OpenAI-compatible'"
     },
     {
+      "fieldname": "ai_execution_section",
+      "fieldtype": "Section Break",
+      "label": "Limites de execução"
+    },
+    {
       "fieldname": "ai_timeout",
       "fieldtype": "Int",
       "label": "Tempo limite da Athena (segundos)",
@@ -398,6 +423,11 @@
       "label": "Minimum QAPI credit reserve",
       "default": "1",
       "description": "Credits held in reserve and unavailable to the run."
+    },
+    {
+      "fieldname": "whitelabel_tab",
+      "fieldtype": "Tab Break",
+      "label": "Identidade visual"
     },
     {
       "fieldname": "whitelabel_section",

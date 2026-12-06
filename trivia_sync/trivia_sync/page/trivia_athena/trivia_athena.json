@@ -1,0 +1,13 @@
+{
+  "doctype": "Page",
+  "name": "trivia-athena",
+  "module": "Trivia Sync",
+  "standard": "Yes",
+  "title": "Central Athena",
+  "roles": [
+    {"role": "System Manager"},
+    {"role": "Trivia Editor"},
+    {"role": "Trivia Reviewer"},
+    {"role": "Trivia Integrator"}
+  ]
+}

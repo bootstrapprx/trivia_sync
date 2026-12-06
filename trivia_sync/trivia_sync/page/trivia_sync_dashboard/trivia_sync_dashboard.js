@@ -26,6 +26,7 @@ frappe.pages["trivia-sync-dashboard"].on_page_load = function (wrapper) {
 				</div>
 			</div>
 			<div class="trivia-dash-hero-actions">
+				<a class="btn btn-default btn-sm trivia-dash-btn" href="/app/trivia-athena">${__("Central Athena")}</a>
 				<button class="btn btn-primary btn-sm trivia-dash-btn" data-action="create-course">${OWL_SVG}<span>Athena · Criar Curso</span></button>
 				<button class="btn btn-default btn-sm trivia-dash-btn" data-action="import-exam">${UPLOAD_SVG}<span>Importar Prova Pronta</span></button>
 				<button class="btn btn-default btn-sm trivia-dash-btn" data-action="open-questions">${LIST_SVG}<span>Banco de Questões</span></button>

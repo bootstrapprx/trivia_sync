@@ -5,6 +5,7 @@ frappe.ui.form.on("Trivia Sync Settings", {
 		}));
 	},
 	refresh(frm) {
+		frm.add_custom_button(__("Central Athena"), () => frappe.set_route("trivia-athena"));
 		if (!frappe.user.has_role("System Manager")) return;
 		frm.add_custom_button("Test QAPI", () => {
 			frappe.call({ method: "trivia_sync.api.qapi_status" }).then(({ message }) => {
@@ -181,59 +182,9 @@ frappe.ui.form.on("Trivia Sync Settings", {
 				}
 			});
 		}, "Athena");
-		frm.add_custom_button(__("Analisar questões em lote"), () => {
-			const dialog = new frappe.ui.Dialog({
-				title: __("Enfileirar lote da Athena"),
-				fields: [
-					{
-						fieldname: "mode",
-						fieldtype: "Select",
-						label: __("Escopo da análise"),
-						options: "full\ndifficulty\nexplanations\nknowledge",
-						default: "full",
-						reqd: 1,
-					},
-					{
-						fieldname: "limit",
-						fieldtype: "Int",
-						label: __("Máximo de questões no lote (1–200)"),
-						default: frm.doc.ai_batch_size || 20,
-						reqd: 1,
-					},
-					{
-						fieldname: "include_knowledge",
-						fieldtype: "Check",
-						label: __("Extrair e vincular páginas de conhecimento"),
-						default: 1,
-						depends_on: "eval:doc.mode=='full'",
-					},
-					{
-						fieldname: "force",
-						fieldtype: "Check",
-						label: __("Reprocessar questões já analisadas"),
-						default: 0,
-					},
-				],
-				primary_action_label: __("Enfileirar lote"),
-				primary_action(values) {
-					dialog.hide();
-					frappe.call({
-						method: "trivia_sync.api.enqueue_ai_batch",
-						args: {
-							mode: values.mode,
-							limit: values.limit,
-							include_knowledge: values.include_knowledge ? 1 : 0,
-							force: values.force ? 1 : 0,
-						},
-					}).then(({ message }) => {
-						frappe.show_alert({
-							message: `Lote da Athena (${message?.mode || values.mode}) enfileirado em ${message?.queue || "long"} para até ${message?.limit || values.limit} questão(ões).`,
-							indicator: "green",
-						});
-					});
-				},
-			});
-			dialog.show();
+		frm.add_custom_button(__("Analisar questões em lote"), async () => {
+			await frappe.require("/assets/trivia_sync/js/athena_batch.js");
+			window.trivia_sync.openAthenaBatchDialog({ limit: frm.doc.ai_batch_size || 20 });
 		}, "Athena");
 		frm.add_custom_button(__("Configurar Knowledge & Skill (Flow)"), () => {
 			frappe.call({ method: "trivia_sync.api.setup_flow_knowledge_and_skill" }).then(({ message }) => {
